@@ -1,9 +1,6 @@
 package com.glarry.filemanager.feature.preview
 
-import android.graphics.Color as AndroidColor
 import android.net.Uri
-import android.view.ViewGroup
-import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -19,13 +16,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
@@ -51,7 +51,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +71,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -91,6 +89,7 @@ import com.glarry.filemanager.core.design.DangerRed
 import com.glarry.filemanager.core.design.DetailLine
 import com.glarry.filemanager.core.design.ItemActionsSheet
 import com.glarry.filemanager.core.design.SheetAction
+import com.glarry.filemanager.core.design.configureEdgeToEdgeDialog
 import com.glarry.filemanager.data.drive.GoogleDriveProvider
 import com.glarry.filemanager.GlarryApp
 import com.glarry.filemanager.domain.model.MediaEntry
@@ -241,21 +240,12 @@ fun MediaViewer(
         )
     ) {
         val view = LocalView.current
-        SideEffect {
+        DisposableEffect(view) {
             val window = (view.parent as? DialogWindowProvider)?.window
             if (window != null) {
-                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                @Suppress("DEPRECATION")
-                window.statusBarColor = AndroidColor.TRANSPARENT
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = AndroidColor.TRANSPARENT
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = false
-                }
+                configureEdgeToEdgeDialog(window, view, darkIcons = false)
             }
+            onDispose { }
         }
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -304,7 +294,9 @@ fun MediaViewer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent)))
-                                .statusBarsPadding()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                                )
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -342,7 +334,9 @@ fun MediaViewer(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                                .navigationBarsPadding()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                                )
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
@@ -559,7 +553,12 @@ private fun VideoPage(
                     }
                 },
                 onRelease = { it.player = null },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(bottom = 76.dp)
             )
         } else {
             Box(

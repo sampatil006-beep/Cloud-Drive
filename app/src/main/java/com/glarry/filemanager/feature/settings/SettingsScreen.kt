@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,7 +67,8 @@ import com.glarry.filemanager.core.design.glarrySwitchColors
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenTransfers: () -> Unit = {},
-    onOpenTrash: () -> Unit = {}
+    onOpenTrash: () -> Unit = {},
+    onOpenAutoMove: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     val themeMode by ThemePreferences.mode.collectAsState()
@@ -208,6 +210,12 @@ fun SettingsScreen(
                         title = "Transfer Center",
                         subtitle = "Uploads, downloads and large copies",
                         onClick = onOpenTransfers
+                    )
+                    ToolRow(
+                        icon = Icons.Rounded.CloudUpload,
+                        title = "Auto-Move Rules",
+                        subtitle = "Move Downloads, APKs or MP3s to Drive automatically",
+                        onClick = onOpenAutoMove
                     )
                     ToolRow(
                         icon = Icons.Rounded.Delete,

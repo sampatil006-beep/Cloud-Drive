@@ -81,6 +81,7 @@ import com.glarry.filemanager.domain.model.StorageProviderType
 import com.glarry.filemanager.domain.model.toMediaEntry
 import com.glarry.filemanager.feature.apps.AppsScreen
 import com.glarry.filemanager.feature.apps.AppsViewModel
+import com.glarry.filemanager.feature.automove.AutoMoveRulesScreen
 import com.glarry.filemanager.feature.category.AudioPlayerDialog
 import com.glarry.filemanager.feature.category.CategoryScreen
 import com.glarry.filemanager.feature.category.CategoryViewModel
@@ -134,6 +135,7 @@ private const val OVERLAY_APPS = "apps"
 private const val OVERLAY_CATEGORY = "category:"
 private const val OVERLAY_TRANSFERS = "transfers"
 private const val OVERLAY_TRASH = "trash"
+private const val OVERLAY_AUTO_MOVE = "auto_move"
 
 @Composable
 fun MainAppScreen() {
@@ -409,6 +411,7 @@ fun MainAppScreen() {
                             viewModel = drivesVm,
                             onOpenMedia = { items, i -> openMedia(items, i) },
                             onOpenTransfers = { utilityOverlay = OVERLAY_TRANSFERS },
+                            onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE },
                             onOpenAudio = { tracks, initial -> audioRequest = AudioRequest(tracks, initial) }
                         )
 
@@ -428,7 +431,8 @@ fun MainAppScreen() {
                             SettingsScreen(
                                 viewModel = settingsVm,
                                 onOpenTransfers = { utilityOverlay = OVERLAY_TRANSFERS },
-                                onOpenTrash = { utilityOverlay = OVERLAY_TRASH }
+                                onOpenTrash = { utilityOverlay = OVERLAY_TRASH },
+                                onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE }
                             )
                         }
                     }
@@ -470,6 +474,9 @@ fun MainAppScreen() {
                         )
                         OVERLAY_TRASH -> TrashScreen(
                             viewModel = trashVm,
+                            onBack = { utilityOverlay = null }
+                        )
+                        OVERLAY_AUTO_MOVE -> AutoMoveRulesScreen(
                             onBack = { utilityOverlay = null }
                         )
                     }

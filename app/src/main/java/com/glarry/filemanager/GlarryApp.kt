@@ -43,6 +43,7 @@ class GlarryApp : Application(), ImageLoaderFactory {
             }
         }
         scheduleTrashCleanup()
+        runCatching { container.autoMoveManager.schedulePeriodic() }
     }
 
     /** Keeps the 30-day trash window enforced even when the app is rarely opened. */

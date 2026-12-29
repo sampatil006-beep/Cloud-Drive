@@ -14,7 +14,9 @@ import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.Permission
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -37,6 +39,13 @@ enum class DriveSection(val label: String) {
 }
 
 data class DrivePage(val items: List<StorageItem>, val nextPageToken: String?)
+
+data class CrossAccountTransferResult(
+    val copiedCount: Int,
+    val failedCount: Int,
+    val trashedSource: Boolean,
+    val firstError: String? = null
+)
 
 /** Metadata captured by the offline Drive index. Contents are never downloaded here. */
 data class DriveIndexEntry(
@@ -626,6 +635,205 @@ class GoogleDriveProvider(
         val body = DriveFile().setName(newName).setParents(listOf(parentId))
         val copied = drive.files().copy(fileId, body).setFields(ITEM_FIELDS).execute()
         toItem(copied, parentId, email)
+    }
+
+    /**
+     * Server-side copy or move between two connected Google Drive accounts (0 MB phone data).
+     * Temporarily grants the destination account reader access without emailing a notification,
+     * copies on Google's servers, always revokes the temporary permission in a finally block,
+     * and only moves the source to recoverable Drive Trash when move=true and verification passes.
+     */
+    suspend fun crossAccountTransfer(
+        sourceEmail: String,
+        destEmail: String,
+        item: StorageItem,
+        destParentId: String,
+        move: Boolean,
+        onProgress: (done: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
+    ): Result<CrossAccountTransferResult> = withContext(Dispatchers.IO) {
+        try {
+            require(!sourceEmail.equals(destEmail, ignoreCase = true)) {
+                "Source and destination accounts must be different"
+            }
+            val rootFileId = item.id.removePrefix("drive_")
+            if (item.isDirectory) {
+                var copiedCount = 0
+                var failedCount = 0
+                var firstError: String? = null
+                val destFolderId = createFolder(destEmail, item.name, destParentId)
+                    .getOrThrow().id.removePrefix("drive_")
+
+                suspend fun copyFolderRecursive(srcFolderId: String, targetFolderId: String) {
+                    val children = listAllDirectChildren(sourceEmail, srcFolderId)
+                    for ((index, child) in children.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        onProgress(copiedCount + 1, copiedCount + (children.size - index), child.name)
+                        if (child.mimeType == FOLDER_MIME) {
+                            val subId = createFolder(destEmail, child.name, targetFolderId)
+                                .getOrThrow().id.removePrefix("drive_")
+                            copyFolderRecursive(child.id, subId)
+                        } else {
+                            val res = copySingleFileCrossAccount(
+                                sourceEmail = sourceEmail,
+                                destEmail = destEmail,
+                                fileId = child.id,
+                                targetName = child.name,
+                                expectedSize = child.getSize(),
+                                destParentId = targetFolderId
+                            )
+                            if (res.isSuccess) {
+                                copiedCount++
+                            } else {
+                                failedCount++
+                                if (firstError == null) {
+                                    firstError = res.exceptionOrNull()?.message
+                                }
+                            }
+                        }
+                    }
+                }
+
+                copyFolderRecursive(rootFileId, destFolderId)
+
+                var trashedSource = false
+                if (move && failedCount == 0) {
+                    trashedSource = trash(sourceEmail, rootFileId).getOrDefault(false)
+                }
+                Result.success(
+                    CrossAccountTransferResult(
+                        copiedCount = copiedCount,
+                        failedCount = failedCount,
+                        trashedSource = trashedSource,
+                        firstError = firstError
+                    )
+                )
+            } else {
+                onProgress(1, 1, item.name)
+                val copyResult = copySingleFileCrossAccount(
+                    sourceEmail = sourceEmail,
+                    destEmail = destEmail,
+                    fileId = rootFileId,
+                    targetName = item.name,
+                    expectedSize = item.size.takeIf { it > 0L },
+                    destParentId = destParentId
+                )
+                if (copyResult.isFailure) {
+                    return@withContext Result.failure(copyResult.exceptionOrNull() ?: Exception("Cross-account copy failed"))
+                }
+                val copied = copyResult.getOrThrow()
+                if (item.size > 0L && copied.size > 0L && copied.size != item.size) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Copied file size mismatch (${copied.size} vs ${item.size}); original kept safe")
+                    )
+                }
+                var trashedSource = false
+                var trashErr: String? = null
+                if (move) {
+                    val trashRes = trash(sourceEmail, rootFileId)
+                    trashedSource = trashRes.isSuccess
+                    if (!trashedSource) {
+                        trashErr = trashRes.exceptionOrNull()?.message
+                    }
+                }
+                Result.success(
+                    CrossAccountTransferResult(
+                        copiedCount = 1,
+                        failedCount = 0,
+                        trashedSource = trashedSource,
+                        firstError = trashErr
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun listAllDirectChildren(email: String, folderId: String): List<DriveFile> {
+        val all = mutableListOf<DriveFile>()
+        var pageToken: String? = null
+        do {
+            val page = call(email) { drive ->
+                drive.files().list()
+                    .setQ("'$folderId' in parents and trashed = false")
+                    .setPageSize(100)
+                    .setPageToken(pageToken)
+                    .setFields("nextPageToken,files($ITEM_FIELDS)")
+                    .execute()
+            }.getOrThrow()
+            all.addAll(page.files.orEmpty())
+            pageToken = page.nextPageToken
+        } while (!pageToken.isNullOrBlank())
+        return all
+    }
+
+    private suspend fun copySingleFileCrossAccount(
+        sourceEmail: String,
+        destEmail: String,
+        fileId: String,
+        targetName: String,
+        expectedSize: Long?,
+        destParentId: String
+    ): Result<StorageItem> {
+        var tempPermissionId: String? = null
+        var shareError: Exception? = null
+        val permResult = call(sourceEmail) { drive ->
+            val perm = Permission()
+                .setType("user")
+                .setRole("reader")
+                .setEmailAddress(destEmail)
+            drive.permissions()
+                .create(fileId, perm)
+                .setSendNotificationEmail(false)
+                .setFields("id")
+                .execute()
+                .id
+        }
+        if (permResult.isSuccess) {
+            tempPermissionId = permResult.getOrNull()
+        } else {
+            shareError = permResult.exceptionOrNull() as? Exception
+        }
+
+        return try {
+            var lastError: Throwable? = null
+            var copied: StorageItem? = null
+            for (attempt in 0..2) {
+                val res = copyFile(destEmail, fileId, targetName, destParentId)
+                if (res.isSuccess) {
+                    copied = res.getOrThrow()
+                    break
+                }
+                lastError = res.exceptionOrNull()
+                val status = (lastError as? HttpResponseException)?.statusCode
+                if (status == 403 || status == 404) {
+                    delay(500L * (attempt + 1))
+                } else {
+                    break
+                }
+            }
+            if (copied != null) {
+                if (expectedSize != null && expectedSize > 0L && copied.size > 0L && copied.size != expectedSize) {
+                    Result.failure(IllegalStateException("Copied file size mismatch; original kept safe"))
+                } else {
+                    Result.success(copied)
+                }
+            } else {
+                Result.failure(
+                    lastError ?: shareError ?: Exception("Destination account could not copy this file")
+                )
+            }
+        } finally {
+            if (tempPermissionId != null) {
+                withContext(NonCancellable) {
+                    call(sourceEmail) { drive ->
+                        drive.permissions().delete(fileId, tempPermissionId).execute()
+                    }
+                }
+            }
+        }
     }
 
     /** Creates an anyone-with-the-link reader permission and returns the share URL. */

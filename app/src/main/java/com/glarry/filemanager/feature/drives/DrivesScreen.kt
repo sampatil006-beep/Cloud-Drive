@@ -76,6 +76,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Videocam
@@ -166,6 +167,7 @@ fun DrivesScreen(
     viewModel: DrivesViewModel,
     onOpenMedia: (List<StorageItem>, Int) -> Unit,
     onOpenTransfers: () -> Unit = {},
+    onOpenAutoMove: () -> Unit = {},
     onOpenAudio: (List<StorageItem>, StorageItem) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -363,7 +365,8 @@ fun DrivesScreen(
                                     viewModel,
                                     onAddAccount = { launchAccountPicker() },
                                     onSignOut = { signOutFor = it },
-                                    onOpenTransfers = onOpenTransfers
+                                    onOpenTransfers = onOpenTransfers,
+                                    onOpenAutoMove = onOpenAutoMove
                                 )
                             }
                         }
@@ -554,11 +557,24 @@ fun DrivesScreen(
                 visible = state.busyLabel != null,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
             ) {
-                Surface(shape = RoundedCornerShape(24.dp), color = TextPrimary, shadowElevation = 6.dp) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shadowElevation = 6.dp
+                ) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            strokeWidth = 2.dp
+                        )
                         Spacer(Modifier.width(12.dp))
-                        Text(state.busyLabel ?: "", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            state.busyLabel ?: "",
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
                     }
                 }
             }
@@ -670,6 +686,8 @@ fun DrivesScreen(
     picker?.let { pickerState ->
         DriveFolderPicker(
             state = pickerState,
+            accounts = state.accounts,
+            onSelectAccount = { email -> viewModel.pickerSelectAccount(email) },
             onInto = { folder -> viewModel.pickerInto(folder) },
             onJump = { index -> viewModel.pickerJump(index) },
             onClose = { viewModel.pickerClose() },
@@ -873,7 +891,8 @@ private fun AccountMenu(
     viewModel: DrivesViewModel,
     onAddAccount: () -> Unit,
     onSignOut: (DriveAccount) -> Unit,
-    onOpenTransfers: () -> Unit
+    onOpenTransfers: () -> Unit,
+    onOpenAutoMove: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
@@ -902,6 +921,11 @@ private fun AccountMenu(
                 text = { Text("Transfer Center") },
                 leadingIcon = { Icon(Icons.Rounded.SwapVert, null) },
                 onClick = { menuOpen = false; onOpenTransfers() }
+            )
+            DropdownMenuItem(
+                text = { Text("Auto-Move Rules") },
+                leadingIcon = { Icon(Icons.Rounded.CloudUpload, null) },
+                onClick = { menuOpen = false; onOpenAutoMove() }
             )
             if (active != null) {
                 val shortName = active.email.substringBefore("@")
@@ -1125,16 +1149,56 @@ private fun TextInputDialog(
 @Composable
 private fun DriveFolderPicker(
     state: FolderPickerState,
+    accounts: List<DriveAccount>,
+    onSelectAccount: (String) -> Unit,
     onInto: (StorageItem) -> Unit,
     onJump: (Int) -> Unit,
     onClose: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val sourceEmail = state.item.accountId.orEmpty()
+    val isCrossAccount = sourceEmail.isNotBlank() &&
+        !sourceEmail.equals(state.destinationEmail, ignoreCase = true)
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(if (state.copy) "Copy to folder" else "Move to folder") },
         text = {
             Column {
+                if (accounts.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(accounts.size) { index ->
+                            val acc = accounts[index]
+                            val selected = acc.email.equals(state.destinationEmail, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectAccount(acc.email) },
+                                enabled = !state.isWorking,
+                                colors = glarryFilterChipColors(),
+                                border = glarryFilterChipBorder(selected),
+                                label = {
+                                    Text(
+                                        acc.email.substringBefore('@'),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    if (isCrossAccount) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (state.copy) "Server-side copy • 0 MB phone data"
+                            else "Server-side move • 0 MB phone data • Original goes to Trash",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentBlue
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 val pickerCrumbState = rememberLazyListState()
                 LaunchedEffect(state.path.size) {
                     if (state.path.isNotEmpty()) pickerCrumbState.animateScrollToItem(state.path.lastIndex)
@@ -1226,6 +1290,8 @@ private fun DriveFolderPicker(
                 Text(
                     when {
                         state.isWorking -> "Working…"
+                        isCrossAccount && state.copy -> "Copy to account"
+                        isCrossAccount -> "Move to account"
                         state.copy -> "Copy here"
                         else -> "Move here"
                     }
