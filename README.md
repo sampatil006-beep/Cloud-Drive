@@ -41,6 +41,25 @@ Then update the app name and package name (keep internal namespace com.glarry.fi
 
 ---
 
+## Enhancements & Fixes in This Fork
+
+Based on [TechGpt-X/Cloud-Drive](https://github.com/TechGpt-X/Cloud-Drive), this repo adds:
+
+- **Auto-Move Rules (`Drives → Account Menu → Auto-Move Rules` or `Settings → Auto-Move Rules`):**
+  - Pick one or multiple phone folders (quick chips + system folder picker) and filter by file type (`All Files`, `APK`, `Audio (MP3…)`, `Videos`, `Images`, `Docs / PDF`, `ZIP / Archives`) or custom extensions (e.g. `apk, mp3, xapk`).
+  - Includes a 1-tap **Chrome Downloads → Drive** preset to automatically offload downloads and free phone storage.
+  - Background `WorkManager` schedule (every 15 min when enabled) with `Wi-Fi only` and `Include subfolders` options, plus instant **Run now**.
+  - Safely skips hidden files, protected `Android/data` & `Android/obb`, incomplete downloads (`.crdownload`, `.part`, `.tmp`), and recently modified active files; verifies **MD5 + file size** on Google Drive before deleting the local copy.
+- **Server-Side Cross-Account Google Drive Copy / Move:**
+  - In **Move to folder / Copy to folder**, switch between any connected Google accounts via top chips.
+  - Transfers directly on Google's servers (**0 MB phone data**) using a temporary silent reader share revoked in a `NonCancellable` cleanup block; for **Move**, verifies the copied file before moving the original to recoverable Drive Trash. Supports both single files and recursive folders.
+- **UI & Edge-to-Edge Fixes:**
+  - Fixed floating progress pill contrast in Dark/AMOLED themes using `inverseSurface` / `inverseOnSurface`.
+  - Fixed full-screen `Dialog` edge-to-edge layout & bottom clipping on Android 15/16 (`MediaViewer` and `AudioPlayerDialog`).
+  - Fixed ExoPlayer video controls overlapping the `MediaViewer` bottom action bar (`Share / Details / Delete`).
+
+---
+
 ## Tech Stack
 
 | Component | Version |
