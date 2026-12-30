@@ -8,7 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -524,7 +527,29 @@ fun PowerToolsScreen(
                 var markFilter by remember { mutableStateOf("Overview") } // "Overview", "Pinned", "Notes", "Collections"
                 var searchQuery by remember { mutableStateOf("") }
                 var searchHits by remember { mutableStateOf<List<ScreenshotSearchHit>>(emptyList()) }
+                var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+                var selectionMode by remember { mutableStateOf(false) }
+                var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+                var showCollectionSelectedDialog by remember { mutableStateOf(false) }
                 val searchDb = remember { ScreenshotSearchDb.get(context) }
+
+                LaunchedEffect(searchQuery) {
+                    if (selectedPaths.isNotEmpty() || selectionMode) {
+                        selectedPaths = emptySet()
+                        selectionMode = false
+                    }
+                }
+
+                fun clearSelection() {
+                    selectedPaths = emptySet()
+                    selectionMode = false
+                }
+
+                fun toggleSelected(path: String) {
+                    val next = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+                    selectedPaths = next
+                    if (next.isEmpty()) selectionMode = false
+                }
 
                 val allScreenshots = remember(queue.size, pinned.size, notes.size) {
                     ScreenshotAutoDeleteManager.listAllScreenshots(includeCollections = true)
@@ -681,27 +706,156 @@ fun PowerToolsScreen(
                         }
                     }
 
-                    // ---- SEARCH RESULTS MODE (Mark-style clean 3-column visual grid!) ----
+                    // ---- SEARCH RESULTS MODE (Mark-style clean 3-column visual grid + Multi-Select!) ----
                     if (qTrim.isNotEmpty()) {
                         item(key = "header_search_results") {
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    "${searchHits.size} screenshot${if (searchHits.size == 1) "" else "s"}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextSecondary,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                val appGroupedCount = searchHits.count { it.matchedViaAppGroup }
-                                if (appGroupedCount > 0) {
-                                    Text(
-                                        "includes $appGroupedCount from same app",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextTertiary
-                                    )
+                            if (selectionMode) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                    border = BorderStroke(1.dp, BorderSubtle),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(onClick = { clearSelection() }, modifier = Modifier.size(32.dp)) {
+                                                Icon(Icons.Rounded.Close, "Cancel selection", tint = TextPrimary)
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                "${selectedPaths.size} selected",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            val allSelected = searchHits.isNotEmpty() && selectedPaths.size == searchHits.size
+                                            TextButton(
+                                                onClick = {
+                                                    selectedPaths = if (allSelected) emptySet()
+                                                    else searchHits.map { it.file.absolutePath }.toSet()
+                                                    if (allSelected) selectionMode = false
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(if (allSelected) "Deselect" else "Select All")
+                                            }
+                                        }
+                                        // Row 1: Share | Vault | Collection | Pin
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            MultiActionChip(Icons.Rounded.Share, "Share", Modifier.weight(1f)) {
+                                                val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                                FileActions.share(context, files)
+                                            }
+                                            MultiActionChip(Icons.Rounded.Lock, "Vault", Modifier.weight(1f)) {
+                                                val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                                scope.launch {
+                                                    var okCount = 0
+                                                    withContext(Dispatchers.IO) {
+                                                        files.forEach { f ->
+                                                            if (FastVault.moveToVault(context, f).isSuccess) {
+                                                                searchDb.deletePath(f.absolutePath)
+                                                                ScreenshotAutoDeleteManager.keep(context, f.absolutePath)
+                                                                okCount++
+                                                            }
+                                                        }
+                                                    }
+                                                    searchHits = searchHits.filterNot { it.file.absolutePath in selectedPaths }
+                                                    clearSelection()
+                                                    ScreenshotOcrIndexer.refreshIndexedCount(context)
+                                                    snackbar.showSnackbar("Moved $okCount screenshot(s) to Vault!")
+                                                }
+                                            }
+                                            MultiActionChip(Icons.Rounded.CollectionsBookmark, "Album", Modifier.weight(1f)) {
+                                                if (selectedPaths.isNotEmpty()) showCollectionSelectedDialog = true
+                                            }
+                                            MultiActionChip(Icons.Rounded.PushPin, "Pin", Modifier.weight(1f)) {
+                                                val paths = selectedPaths.toList()
+                                                var pinnedNow = 0
+                                                paths.forEach { p ->
+                                                    if (!ScreenshotMetadataStore.isPinned(context, p)) {
+                                                        ScreenshotMetadataStore.togglePin(context, p)
+                                                        pinnedNow++
+                                                    }
+                                                }
+                                                clearSelection()
+                                                scope.launch {
+                                                    snackbar.showSnackbar(
+                                                        if (pinnedNow > 0) "Pinned $pinnedNow screenshot(s)!"
+                                                        else "Already pinned"
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        // Row 2: 45m | 2h | 3d | Delete
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            MultiActionChip(Icons.Rounded.Timer, "45m", Modifier.weight(1f)) {
+                                                val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                                files.forEach { ScreenshotAutoDeleteManager.scheduleDelete(context, it, 45) }
+                                                clearSelection()
+                                                scope.launch { snackbar.showSnackbar("${files.size} scheduled to delete in 45m") }
+                                            }
+                                            MultiActionChip(Icons.Rounded.Timer, "2h", Modifier.weight(1f)) {
+                                                val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                                files.forEach { ScreenshotAutoDeleteManager.scheduleDelete(context, it, 120) }
+                                                clearSelection()
+                                                scope.launch { snackbar.showSnackbar("${files.size} scheduled to delete in 2h") }
+                                            }
+                                            MultiActionChip(Icons.Rounded.Timer, "3d", Modifier.weight(1f)) {
+                                                val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                                files.forEach { ScreenshotAutoDeleteManager.scheduleDelete(context, it, 4320) }
+                                                clearSelection()
+                                                scope.launch { snackbar.showSnackbar("${files.size} scheduled to delete in 3d") }
+                                            }
+                                            MultiActionChip(Icons.Rounded.Delete, "Delete", Modifier.weight(1f), danger = true) {
+                                                if (selectedPaths.isNotEmpty()) showDeleteSelectedDialog = true
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "${searchHits.size} screenshot${if (searchHits.size == 1) "" else "s"}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextSecondary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        val appGroupedCount = searchHits.count { it.matchedViaAppGroup }
+                                        if (appGroupedCount > 0) {
+                                            Text(
+                                                "• $appGroupedCount same app",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextTertiary
+                                            )
+                                        }
+                                    }
+                                    if (searchHits.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { selectionMode = true },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Checklist, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Select", style = MaterialTheme.typography.labelLarge)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -728,20 +882,33 @@ fun PowerToolsScreen(
                             ) {
                                 rowItems.forEach { hit ->
                                     val f = hit.file
+                                    val isSelected = f.absolutePath in selectedPaths
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
                                             .aspectRatio(0.68f)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(SurfaceVariant)
-                                            .clickable {
-                                                if (!MarkOverlayManager.show(context, f)) {
-                                                    context.startActivity(
-                                                        android.content.Intent(context, ScreenshotPopupActivity::class.java)
-                                                            .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
-                                                    )
+                                            .then(
+                                                if (isSelected) Modifier.border(2.5.dp, AccentBlue, RoundedCornerShape(10.dp))
+                                                else Modifier
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        toggleSelected(f.absolutePath)
+                                                    } else if (!MarkOverlayManager.show(context, f)) {
+                                                        context.startActivity(
+                                                            android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                                .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
+                                                        )
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    if (!selectionMode) selectionMode = true
+                                                    toggleSelected(f.absolutePath)
                                                 }
-                                            }
+                                            )
                                     ) {
                                         AsyncImage(
                                             model = f,
@@ -749,6 +916,37 @@ fun PowerToolsScreen(
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        if (isSelected) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(AccentBlue.copy(alpha = 0.22f))
+                                            )
+                                        }
+                                        if (selectionMode) {
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(6.dp)
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isSelected) AccentBlue
+                                                        else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)
+                                                    )
+                                                    .border(1.5.dp, androidx.compose.ui.graphics.Color.White, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isSelected) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        null,
+                                                        tint = androidx.compose.ui.graphics.Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         if (f.absolutePath in pinned) {
                                             Box(
                                                 Modifier
@@ -977,6 +1175,81 @@ fun PowerToolsScreen(
                             }
                         }
                     }
+                }
+
+                if (showDeleteSelectedDialog) {
+                    val count = selectedPaths.size
+                    AlertDialog(
+                        onDismissRequest = { showDeleteSelectedDialog = false },
+                        title = { Text("Delete $count screenshot${if (count == 1) "" else "s"}?") },
+                        text = { Text("Selected screenshots will be permanently deleted from your phone.") },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showDeleteSelectedDialog = false
+                                    val toDelete = selectedPaths.toList()
+                                    scope.launch {
+                                        var deleted = 0
+                                        withContext(Dispatchers.IO) {
+                                            toDelete.forEach { p ->
+                                                if (ScreenshotAutoDeleteManager.deleteNow(context, p)) {
+                                                    searchDb.deletePath(p)
+                                                    deleted++
+                                                }
+                                            }
+                                        }
+                                        val deletedSet = toDelete.toSet()
+                                        searchHits = searchHits.filterNot { it.file.absolutePath in deletedSet }
+                                        clearSelection()
+                                        ScreenshotOcrIndexer.refreshIndexedCount(context)
+                                        snackbar.showSnackbar("Deleted $deleted screenshot(s)")
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
+                            ) { Text("Delete", color = androidx.compose.ui.graphics.Color.White) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDeleteSelectedDialog = false }) { Text("Cancel") }
+                        }
+                    )
+                }
+
+                if (showCollectionSelectedDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCollectionSelectedDialog = false },
+                        title = { Text("Move ${selectedPaths.size} to Collection") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                collections.forEach { colName ->
+                                    OutlinedButton(
+                                        onClick = {
+                                            showCollectionSelectedDialog = false
+                                            val files = searchHits.filter { it.file.absolutePath in selectedPaths }.map { it.file }
+                                            scope.launch {
+                                                var movedCount = 0
+                                                withContext(Dispatchers.IO) {
+                                                    files.forEach { f ->
+                                                        val res = ScreenshotMetadataStore.moveToCollection(context, f, colName)
+                                                        if (res.isSuccess) {
+                                                            searchDb.deletePath(f.absolutePath)
+                                                            movedCount++
+                                                        }
+                                                    }
+                                                }
+                                                clearSelection()
+                                                searchHits = withContext(Dispatchers.IO) { searchDb.search(qTrim, limit = 120) }
+                                                snackbar.showSnackbar("Moved $movedCount screenshot(s) to \"$colName\"")
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text(colName) }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showCollectionSelectedDialog = false }) { Text("Cancel") }
+                        }
+                    )
                 }
             }
         }
@@ -1244,6 +1517,40 @@ fun PowerToolsScreen(
                 }) { Text("Pin DCIM") }
             }
         )
+    }
+}
+
+@Composable
+private fun MultiActionChip(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = if (danger) DangerRed.copy(alpha = 0.14f) else PureWhite
+    val fg = if (danger) DangerRed else TextPrimary
+    Surface(
+        onClick = onClick,
+        color = bg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, if (danger) DangerRed.copy(alpha = 0.35f) else BorderSubtle),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
     }
 }
 
