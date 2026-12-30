@@ -181,6 +181,12 @@ dependencies {
     // DocumentFile & Storage Access Framework
     implementation("androidx.documentfile:documentfile:1.0.1")
 
+    // Archive extraction & compression (ZIP AES-256, 7z, RAR4)
+    implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("org.tukaani:xz:1.10")
+    implementation("com.github.junrar:junrar:7.5.5")
+
     // Encrypted Storage for tokens and credentials
 
     // Testing

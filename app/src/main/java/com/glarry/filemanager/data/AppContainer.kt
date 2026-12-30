@@ -3,6 +3,7 @@ package com.glarry.filemanager.data
 import android.content.Context
 import com.glarry.filemanager.core.network.NetworkMonitor
 import com.glarry.filemanager.data.automove.AutoMoveManager
+import com.glarry.filemanager.data.drive.DrivePowerTools
 import com.glarry.filemanager.data.drive.DriveSyncManager
 import com.glarry.filemanager.data.local.TrashManager
 import com.glarry.filemanager.data.local.db.AppDatabase
@@ -25,5 +26,8 @@ class AppContainer(context: Context) {
     }
     val autoMoveManager: AutoMoveManager by lazy {
         AutoMoveManager(appContext, repository.driveProvider, driveSyncManager)
+    }
+    val drivePowerTools: DrivePowerTools by lazy {
+        DrivePowerTools(repository.accountManager)
     }
 }

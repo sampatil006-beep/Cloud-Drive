@@ -84,6 +84,29 @@ class AppsViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun shareInstalledApk(entry: AppEntry) {
+        val path = entry.apkPath ?: return
+        val app = getApplication<GlarryApp>()
+        viewModelScope.launch {
+            val copy = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(path)
+                    val safeName = "${entry.label.ifBlank { entry.packageName }}_${entry.versionName.ifBlank { "1" }}.apk"
+                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    val dir = File(app.cacheDir, "shared_apks").apply { mkdirs() }
+                    val dst = File(dir, safeName)
+                    src.inputStream().use { input -> dst.outputStream().use { output -> input.copyTo(output) } }
+                    dst
+                }.getOrNull()
+            }
+            if (copy != null) {
+                FileActions.share(app, listOf(copy))
+            } else {
+                _uiState.update { it.copy(message = "Couldn't prepare APK for sharing") }
+            }
+        }
+    }
+
     fun deleteApk(entry: AppEntry) {
         viewModelScope.launch {
             val container = getApplication<GlarryApp>().container

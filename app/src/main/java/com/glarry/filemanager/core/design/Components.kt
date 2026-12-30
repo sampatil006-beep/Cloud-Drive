@@ -91,10 +91,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -448,9 +453,31 @@ fun FileRowItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val folderSummary by produceState<String?>(initialValue = null, key1 = item.id, key2 = item.modifiedAt) {
+                    val dir = if (item.isDirectory) item.file else null
+                    if (dir != null) {
+                        value = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val children = dir.listFiles().orEmpty().filter { !it.name.startsWith('.') }
+                                val folders = children.count { it.isDirectory }
+                                val files = children.count { it.isFile }
+                                buildString {
+                                    if (folders > 0) append("$folders folder${if (folders == 1) "" else "s"}")
+                                    if (files > 0) {
+                                        if (isNotEmpty()) append(", ")
+                                        append("$files file${if (files == 1) "" else "s"}")
+                                    }
+                                    if (isEmpty()) append("Empty")
+                                }
+                            }.getOrNull()
+                        }
+                    } else {
+                        value = null
+                    }
+                }
                 val subtitle = if (item.isDirectory) {
-                    if (item.childCount > 0) "${item.childCount} items • ${Formatters.formatDate(item.modifiedAt)}"
-                    else "Folder • ${Formatters.formatDate(item.modifiedAt)}"
+                    val countPart = folderSummary ?: if (item.childCount > 0) "${item.childCount} items" else "Folder"
+                    "$countPart • ${Formatters.formatDate(item.modifiedAt)}"
                 } else if (showPath) {
                     val folder = PathFormatters.compactFolder(item.displayFolder, maxSegments = 2)
                     if (folder.isNotBlank()) "${Formatters.formatFileSize(item.size)} • $folder"
@@ -793,14 +820,21 @@ fun ConfirmDeleteDialog(
     itemName: String? = null,
     trashMode: Boolean = false,
     localTrash: Boolean = false,
+    allowPermanentToggle: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit
+    onConfirm: () -> Unit,
+    onConfirmPermanent: (() -> Unit)? = null
 ) {
+    var deletePermanently by remember { mutableStateOf(false) }
+    val showToggle = allowPermanentToggle && (trashMode || localTrash) && onConfirmPermanent != null
+    val isPermanent = (!trashMode && !localTrash) || (showToggle && deletePermanently)
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
                 when {
+                    isPermanent -> "Delete Permanently"
                     trashMode -> "Move to Drive trash?"
                     localTrash -> "Move to Trash?"
                     else -> "Delete Permanently"
@@ -809,19 +843,44 @@ fun ConfirmDeleteDialog(
         },
         text = {
             val what = if (itemCount == 1 && itemName != null) "\"$itemName\"" else "$itemCount items"
-            val msg = when {
-                trashMode -> "Move $what to your Google Drive trash? You can restore it for 30 days."
-                localTrash -> "Move $what to Trash? You can restore it within 30 days."
-                else -> "Are you sure you want to permanently delete $what? This cannot be undone."
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    when {
+                        isPermanent -> "Permanently delete $what? This cannot be undone."
+                        trashMode -> "Move $what to your Google Drive trash? You can restore it for 30 days."
+                        else -> "Move $what to Trash? You can restore it within 30 days."
+                    }
+                )
+                if (showToggle) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { deletePermanently = !deletePermanently }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = deletePermanently,
+                            onCheckedChange = { deletePermanently = it }
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "Delete permanently (skip Trash)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (deletePermanently) DangerRed else TextSecondary,
+                            fontWeight = if (deletePermanently) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
             }
-            Text(msg)
         },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = { if (isPermanent && onConfirmPermanent != null) onConfirmPermanent() else onConfirm() },
                 colors = glarryDangerButtonColors()
             ) {
-                Text(if (trashMode || localTrash) "Move to trash" else "Delete")
+                Text(if (isPermanent) "Delete forever" else "Move to trash")
             }
         },
         dismissButton = {
@@ -882,11 +941,33 @@ fun ItemActionsSheet(
 
 @Composable
 fun ItemDetailsDialog(item: StorageItem, onDismiss: () -> Unit) {
+    val folderStats by produceState<Triple<Long, Int, Int>?>(initialValue = null, key1 = item.id) {
+        val dir = if (item.isDirectory) item.file else null
+        if (dir != null) {
+            value = withContext(Dispatchers.IO) {
+                var totalBytes = 0L
+                var fileCount = 0
+                var dirCount = 0
+                runCatching {
+                    dir.walkTopDown().forEach { f ->
+                        if (f == dir) return@forEach
+                        if (f.isDirectory) dirCount++
+                        else if (f.isFile) {
+                            fileCount++
+                            totalBytes += f.length()
+                        }
+                    }
+                }
+                Triple(totalBytes, fileCount, dirCount)
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                "Details",
+                if (item.isDirectory) "Properties" else "Details",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -912,7 +993,20 @@ fun ItemDetailsDialog(item: StorageItem, onDismiss: () -> Unit) {
                         )
                     }
                 }
-                if (!item.isDirectory) DetailLine("Size", Formatters.formatFileSize(item.size))
+                if (item.isDirectory && item.file != null) {
+                    val stats = folderStats
+                    if (stats == null) {
+                        DetailLine("Size", "Calculating…")
+                    } else {
+                        DetailLine("Size", Formatters.formatFileSize(stats.first))
+                        DetailLine(
+                            "Contains",
+                            "${stats.second} file${if (stats.second == 1) "" else "s"}, ${stats.third} folder${if (stats.third == 1) "" else "s"}"
+                        )
+                    }
+                } else if (!item.isDirectory) {
+                    DetailLine("Size", Formatters.formatFileSize(item.size))
+                }
                 DetailLine("Type", if (item.isDirectory) "Folder" else item.mimeType)
                 DetailLine("Modified", Formatters.formatDate(item.modifiedAt))
             }

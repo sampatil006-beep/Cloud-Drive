@@ -191,12 +191,14 @@ fun AppsScreen(viewModel: AppsViewModel, onBack: () -> Unit) {
                     add(SheetAction("Open", Icons.AutoMirrored.Rounded.OpenInNew) { FileActions.launchApp(context, app.packageName) })
                     add(SheetAction("App info", Icons.Rounded.Info) { FileActions.appInfo(context, app.packageName) })
                     add(SheetAction("Back up APK", Icons.Rounded.Save) { viewModel.backup(app) })
+                    add(SheetAction("Share APK", Icons.Rounded.Share) { viewModel.shareInstalledApk(app) })
                     add(SheetAction("Uninstall", Icons.Rounded.Delete, destructive = true) { FileActions.uninstall(context, app.packageName) })
                 }
                 AppSource.SYSTEM -> {
                     add(SheetAction("Open", Icons.AutoMirrored.Rounded.OpenInNew) { FileActions.launchApp(context, app.packageName) })
                     add(SheetAction("App info", Icons.Rounded.Info) { FileActions.appInfo(context, app.packageName) })
                     add(SheetAction("Back up APK", Icons.Rounded.Save) { viewModel.backup(app) })
+                    add(SheetAction("Share APK", Icons.Rounded.Share) { viewModel.shareInstalledApk(app) })
                 }
             }
         }

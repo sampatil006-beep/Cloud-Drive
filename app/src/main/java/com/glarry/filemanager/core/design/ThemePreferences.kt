@@ -10,7 +10,9 @@ enum class ThemeMode(val label: String) {
     SYSTEM("Follow system"),
     LIGHT("Light"),
     DARK("Dark"),
-    AMOLED("AMOLED black")
+    AMOLED("AMOLED black"),
+    MARK_LIGHT("Mark Warm (Light)"),
+    MARK_DARK("Mark Espresso (Dark)")
 }
 
 /**

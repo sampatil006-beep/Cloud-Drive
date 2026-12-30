@@ -34,6 +34,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.style.TextOverflow
+import com.glarry.filemanager.core.security.AppLockPreferences
+import com.glarry.filemanager.data.audio.AudioPlaybackController
+import com.glarry.filemanager.feature.cleanup.FreeUpSpaceScreen
+import com.glarry.filemanager.feature.search.UnifiedSearchScreen
+import com.glarry.filemanager.feature.tools.PowerToolsScreen
+import com.glarry.filemanager.feature.vault.EncryptedVaultScreen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -136,6 +153,10 @@ private const val OVERLAY_CATEGORY = "category:"
 private const val OVERLAY_TRANSFERS = "transfers"
 private const val OVERLAY_TRASH = "trash"
 private const val OVERLAY_AUTO_MOVE = "auto_move"
+private const val OVERLAY_FREE_UP_SPACE = "free_up_space"
+private const val OVERLAY_UNIFIED_SEARCH = "unified_search"
+private const val OVERLAY_VAULT = "vault"
+private const val OVERLAY_POWER_TOOLS = "power_tools"
 
 @Composable
 fun MainAppScreen() {
@@ -178,6 +199,44 @@ fun MainAppScreen() {
     val trashVm: TrashViewModel = viewModel()
 
     val onboarded by AppPreferences.onboarded.collectAsState()
+    val appLockEnabled by AppLockPreferences.enabled.collectAsState()
+    var unlocked by rememberSaveable { mutableStateOf(!AppLockPreferences.enabled.value) }
+    val activity = context as? android.app.Activity
+
+    LaunchedEffect(appLockEnabled, unlocked) {
+        if (appLockEnabled && !unlocked && activity != null) {
+            AppLockPreferences.authenticate(
+                activity = activity,
+                onSuccess = { unlocked = true },
+                onError = { /* User can retry from the Unlock button */ }
+            )
+        }
+    }
+    if (appLockEnabled && !unlocked) {
+        Column(
+            Modifier.fillMaxSize().background(PureWhite).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(Modifier.size(84.dp).clip(CircleShape).background(AccentBlueSoft), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Lock, null, tint = AccentBlue, modifier = Modifier.size(40.dp))
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("CLOUD is locked", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("Authenticate to access your files & Google Drive.", style = MaterialTheme.typography.bodyMedium, color = TextSecondary, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = {
+                    activity?.let { act ->
+                        AppLockPreferences.authenticate(act, onSuccess = { unlocked = true }, onError = {})
+                    }
+                },
+                colors = com.glarry.filemanager.core.design.glarryPrimaryButtonColors()
+            ) { Text("Unlock") }
+        }
+        return
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Transfers still work if this is declined; notifications are optional. */ }
@@ -342,13 +401,47 @@ fun MainAppScreen() {
 
     val stateHolder = rememberSaveableStateHolder()
 
+    val audioState by AudioPlaybackController.state.collectAsState()
+
     Scaffold(
         containerColor = PureWhite,
         bottomBar = {
-            GlarryBottomBar(
-                currentRoute = currentRoute,
-                onNavigate = { route -> overlay = null; currentRoute = route }
-            )
+            Column {
+                if (audioState.active && audioRequest == null) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val t = audioState.currentTrack
+                                if (t != null) audioRequest = AudioRequest(audioState.tracks, t)
+                            },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 4.dp
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = AccentBlue, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(audioState.title.ifBlank { "Audio" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(audioState.artist.ifBlank { "Playing" }, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { AudioPlaybackController.togglePlayPause() }) {
+                                Icon(if (audioState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause")
+                            }
+                            IconButton(onClick = { AudioPlaybackController.stop(context) }) {
+                                Icon(Icons.Rounded.Close, "Stop")
+                            }
+                        }
+                    }
+                }
+                GlarryBottomBar(
+                    currentRoute = currentRoute,
+                    onNavigate = { route -> overlay = null; currentRoute = route }
+                )
+            }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().background(PureWhite).padding(padding)) {
@@ -377,6 +470,10 @@ fun MainAppScreen() {
                             onNavigateFiles = {
                                 // "Browse" always starts at the top of internal storage.
                                 filesVm.loadDirectory(filesVm.quickLinks.first().second)
+                                currentRoute = NavRoute.Files.route
+                            },
+                            onNavigateStorageRoot = { dir ->
+                                filesVm.loadDirectory(dir)
                                 currentRoute = NavRoute.Files.route
                             },
                             onNavigateDrives = { currentRoute = NavRoute.Drives.route },
@@ -412,6 +509,9 @@ fun MainAppScreen() {
                             onOpenMedia = { items, i -> openMedia(items, i) },
                             onOpenTransfers = { utilityOverlay = OVERLAY_TRANSFERS },
                             onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE },
+                            onOpenFreeUpSpace = { utilityOverlay = OVERLAY_FREE_UP_SPACE },
+                            onOpenUnifiedSearch = { utilityOverlay = OVERLAY_UNIFIED_SEARCH },
+                            onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS },
                             onOpenAudio = { tracks, initial -> audioRequest = AudioRequest(tracks, initial) }
                         )
 
@@ -432,7 +532,11 @@ fun MainAppScreen() {
                                 viewModel = settingsVm,
                                 onOpenTransfers = { utilityOverlay = OVERLAY_TRANSFERS },
                                 onOpenTrash = { utilityOverlay = OVERLAY_TRASH },
-                                onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE }
+                                onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE },
+                                onOpenFreeUpSpace = { utilityOverlay = OVERLAY_FREE_UP_SPACE },
+                                onOpenUnifiedSearch = { utilityOverlay = OVERLAY_UNIFIED_SEARCH },
+                                onOpenVault = { utilityOverlay = OVERLAY_VAULT },
+                                onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS }
                             )
                         }
                     }
@@ -478,6 +582,31 @@ fun MainAppScreen() {
                         )
                         OVERLAY_AUTO_MOVE -> AutoMoveRulesScreen(
                             onBack = { utilityOverlay = null }
+                        )
+                        OVERLAY_FREE_UP_SPACE -> FreeUpSpaceScreen(
+                            onBack = { utilityOverlay = null }
+                        )
+                        OVERLAY_UNIFIED_SEARCH -> UnifiedSearchScreen(
+                            onBack = { utilityOverlay = null },
+                            onOpenLocalPath = { openPath(it) },
+                            onOpenMedia = { items, i -> openMedia(items, i) },
+                            onOpenAudio = { tracks, initial -> audioRequest = AudioRequest(tracks, initial) },
+                            onOpenDriveFolder = { email, folderId, folderName ->
+                                utilityOverlay = null
+                                drivesVm.openFolderFromSearch(email, folderId, folderName)
+                                currentRoute = NavRoute.Drives.route
+                            }
+                        )
+                        OVERLAY_VAULT -> EncryptedVaultScreen(
+                            onBack = { utilityOverlay = null }
+                        )
+                        OVERLAY_POWER_TOOLS -> PowerToolsScreen(
+                            onBack = { utilityOverlay = null },
+                            onOpenFolder = { dir ->
+                                utilityOverlay = null
+                                filesVm.loadDirectory(dir)
+                                currentRoute = NavRoute.Files.route
+                            }
                         )
                     }
                 }

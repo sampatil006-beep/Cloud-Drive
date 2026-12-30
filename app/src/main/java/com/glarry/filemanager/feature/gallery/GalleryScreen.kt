@@ -440,31 +440,68 @@ private fun MediaTile(
             .background(if (selected) AccentBlueSoft else SurfaceVariant)
             .bounceClick(onClick = onClick, onLongClick = onLongClick, pressedScale = 0.97f)
     ) {
-        val request = remember(item.id, item.modifiedAt, driveToken, offlinePreview) {
-            val b = ImageRequest.Builder(context)
-                .data(item.thumbnailUri ?: item.path)
-                .size(256)
-                .crossfade(false)
-            if (item.accountId != null) {
-                if (offlinePreview) b.diskCacheKey(OfflinePreviews.key(
-                    item.accountId, item.id.removePrefix("drive_"), item.modifiedAt))
-                else b.diskCachePolicy(CachePolicy.DISABLED)
-            }
-            if (item.thumbnailUri != null && item.accountId != null && driveToken != null) {
-                b.addHeader("Authorization", "Bearer $driveToken")
-            }
-            b.build()
+        val isDrive = item.accountId != null
+        val isDriveImage = isDrive && item.category == FileCategory.IMAGES
+        val fileId = remember(item.id) { item.id.removePrefix("drive_") }
+        var stage by remember(item.id, item.thumbnailUri, driveToken) {
+            mutableStateOf(
+                when {
+                    !isDrive -> 0
+                    item.thumbnailUri != null -> 0
+                    isDriveImage && driveToken != null -> 2
+                    else -> 3
+                }
+            )
         }
-        AsyncImage(
-            model = request,
-            imageLoader = imageLoader,
-            contentDescription = item.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inset.value.takeIf { it.isFinite() && it >= 0f }?.dp ?: 0.dp)
-                .clip(RoundedCornerShape(corner.value.takeIf { it.isFinite() && it >= 0f }?.dp ?: 0.dp))
-        )
+        val dataUrl: Any? = when {
+            !isDrive -> item.thumbnailUri ?: item.path
+            stage == 0 || stage == 1 -> item.thumbnailUri
+            stage == 2 && isDriveImage && driveToken != null ->
+                com.glarry.filemanager.data.drive.GoogleDriveProvider.mediaUrl(fileId)
+            else -> null
+        }
+        if (dataUrl != null) {
+            val request = remember(dataUrl, stage, item.modifiedAt, driveToken, offlinePreview) {
+                val b = ImageRequest.Builder(context)
+                    .data(dataUrl)
+                    .size(256)
+                    .crossfade(true)
+                if (isDrive) {
+                    if (offlinePreview && stage == 0) b.diskCacheKey(OfflinePreviews.key(
+                        item.accountId!!, fileId, item.modifiedAt))
+                    else b.diskCachePolicy(CachePolicy.DISABLED)
+                }
+                if (isDrive && stage != 1 && driveToken != null) {
+                    b.addHeader("Authorization", "Bearer $driveToken")
+                }
+                b.build()
+            }
+            AsyncImage(
+                model = request,
+                imageLoader = imageLoader,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                onError = {
+                    if (isDrive) {
+                        stage = when {
+                            stage == 0 -> 1
+                            stage == 1 && isDriveImage && driveToken != null -> 2
+                            else -> 3
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(inset.value.takeIf { it.isFinite() && it >= 0f }?.dp ?: 0.dp)
+                    .clip(RoundedCornerShape(corner.value.takeIf { it.isFinite() && it >= 0f }?.dp ?: 0.dp))
+            )
+        } else {
+            com.glarry.filemanager.core.design.FileCategoryIcon(
+                category = item.category,
+                isDirectory = false,
+                modifier = Modifier.align(Alignment.Center).size(36.dp)
+            )
+        }
 
         if (item.category == FileCategory.VIDEOS) {
             Box(

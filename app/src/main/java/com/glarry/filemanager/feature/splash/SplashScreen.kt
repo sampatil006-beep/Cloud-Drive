@@ -76,20 +76,41 @@ fun GlarrySplashScreen(onFinished: () -> Unit) {
     val systemDark = isSystemInDarkTheme()
     val dark = when (mode) {
         ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
+        ThemeMode.LIGHT, ThemeMode.MARK_LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED, ThemeMode.MARK_DARK -> true
     }
 
-    val baseSurface = when {
-        mode == ThemeMode.AMOLED -> Color(0xFF000000)
-        dark -> Color(0xFF0E1014)
-        else -> Color(0xFFFFFFFF)
+    val baseSurface = when (mode) {
+        ThemeMode.AMOLED -> Color(0xFF000000)
+        ThemeMode.MARK_LIGHT -> Color(0xFFFAF4F2)
+        ThemeMode.MARK_DARK -> Color(0xFF171312)
+        else -> if (dark) Color(0xFF0E1014) else Color(0xFFFFFFFF)
     }
-    val taglineColor = if (dark) Color(0xFFF1F3F4) else Color(0xFF111827)
-    val footerColor = if (dark) Color(0xFF8A94A6) else Color(0xFF6B7280)
-    val pillBg = if (dark) Color(0xFF1A1F28) else Color(0xFFFFFFFF)
-    val pillBorder = if (dark) Color(0xFF2A313E) else Color(0xFFE8ECF2)
-    val pillText = if (dark) Color(0xFFE8EAED) else Color(0xFF111827)
+    val taglineColor = when (mode) {
+        ThemeMode.MARK_LIGHT -> Color(0xFF2C2220)
+        ThemeMode.MARK_DARK -> Color(0xFFF5ECE9)
+        else -> if (dark) Color(0xFFF1F3F4) else Color(0xFF111827)
+    }
+    val footerColor = when (mode) {
+        ThemeMode.MARK_LIGHT -> Color(0xFF6E5D58)
+        ThemeMode.MARK_DARK -> Color(0xFFB8A6A0)
+        else -> if (dark) Color(0xFF8A94A6) else Color(0xFF6B7280)
+    }
+    val pillBg = when (mode) {
+        ThemeMode.MARK_LIGHT -> Color(0xFFF6DDD7)
+        ThemeMode.MARK_DARK -> Color(0xFF241D1B)
+        else -> if (dark) Color(0xFF1A1F28) else Color(0xFFFFFFFF)
+    }
+    val pillBorder = when (mode) {
+        ThemeMode.MARK_LIGHT -> Color(0xFFDECAC3)
+        ThemeMode.MARK_DARK -> Color(0xFF453834)
+        else -> if (dark) Color(0xFF2A313E) else Color(0xFFE8ECF2)
+    }
+    val pillText = when (mode) {
+        ThemeMode.MARK_LIGHT -> Color(0xFF2C2220)
+        ThemeMode.MARK_DARK -> Color(0xFFF5ECE9)
+        else -> if (dark) Color(0xFFE8EAED) else Color(0xFF111827)
+    }
 
     val view = LocalView.current
     DisposableEffect(view, dark) {

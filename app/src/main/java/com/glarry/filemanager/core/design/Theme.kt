@@ -125,13 +125,14 @@ fun GlarryTheme(
     val dynamicEnabled by ThemePreferences.dynamicColor.collectAsState()
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK, ThemeMode.AMOLED -> true
+        ThemeMode.LIGHT, ThemeMode.MARK_LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED, ThemeMode.MARK_DARK -> true
     }
     val context = LocalContext.current
-    // AMOLED stays a deliberately curated black look; dynamic colour is for the other modes.
+    // Curated themes (AMOLED & Mark palettes) stay true to their colors without wallpaper override.
     val dynamicScheme = if (
-        dynamicEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && mode != ThemeMode.AMOLED
+        dynamicEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        mode != ThemeMode.AMOLED && mode != ThemeMode.MARK_LIGHT && mode != ThemeMode.MARK_DARK
     ) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
@@ -139,6 +140,8 @@ fun GlarryTheme(
     }
     val palette = when {
         dynamicScheme != null -> dynamicScheme.toGlarryPalette(dark)
+        mode == ThemeMode.MARK_LIGHT -> MarkLightPalette
+        mode == ThemeMode.MARK_DARK -> MarkDarkPalette
         mode == ThemeMode.AMOLED -> AmoledPalette
         dark -> DarkPalette
         else -> LightPalette

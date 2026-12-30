@@ -862,6 +862,33 @@ class GoogleDriveProvider(
         true
     }
 
+    suspend fun listRemoteChecksums(email: String, maxFiles: Int = 5000): Result<Map<Long, List<Pair<String, String>>>> =
+        call(email) { drive ->
+            // Returns map of fileSize -> list of (md5Lower, remoteFileId) for non-trashed binary files.
+            val bySize = HashMap<Long, MutableList<Pair<String, String>>>()
+            var pageToken: String? = null
+            var loaded = 0
+            do {
+                val page = drive.files().list()
+                    .setQ("trashed = false and mimeType != '$FOLDER_MIME'")
+                    .setPageSize(1000)
+                    .setPageToken(pageToken)
+                    .setFields("nextPageToken,files(id,size,md5Checksum)")
+                    .execute()
+                for (f in page.files.orEmpty()) {
+                    val sz = f.getSize() ?: continue
+                    val md5 = f.md5Checksum?.lowercase() ?: continue
+                    val id = f.id ?: continue
+                    if (sz > 0L) {
+                        bySize.getOrPut(sz) { mutableListOf() }.add(md5 to id)
+                        loaded++
+                    }
+                }
+                pageToken = page.nextPageToken
+            } while (!pageToken.isNullOrBlank() && loaded < maxFiles)
+            bySize
+        }
+
     suspend fun accessToken(email: String): String? = try {
         accountManager.getToken(email)
     } catch (e: CancellationException) {

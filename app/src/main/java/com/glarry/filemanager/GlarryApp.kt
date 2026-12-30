@@ -12,6 +12,9 @@ import coil.memory.MemoryCache
 import com.glarry.filemanager.data.AppContainer
 import com.glarry.filemanager.core.design.ThemePreferences
 import com.glarry.filemanager.core.preferences.AppPreferences
+import com.glarry.filemanager.core.security.AppLockPreferences
+import com.glarry.filemanager.core.tools.PinnedFoldersStore
+import com.glarry.filemanager.data.screenshot.ScreenshotAutoDeleteManager
 import com.glarry.filemanager.data.local.TrashCleanupWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +35,9 @@ class GlarryApp : Application(), ImageLoaderFactory {
         container = AppContainer(this)
         ThemePreferences.init(this)
         AppPreferences.init(this)
+        AppLockPreferences.init(this)
+        PinnedFoldersStore.init(this)
+        ScreenshotAutoDeleteManager.init(this)
         appScope.launch {
             runCatching { container.trashManager.purgeExpired(30) }
         }

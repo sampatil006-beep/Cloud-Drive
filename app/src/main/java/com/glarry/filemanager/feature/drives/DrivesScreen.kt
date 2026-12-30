@@ -77,6 +77,8 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Videocam
@@ -168,6 +170,9 @@ fun DrivesScreen(
     onOpenMedia: (List<StorageItem>, Int) -> Unit,
     onOpenTransfers: () -> Unit = {},
     onOpenAutoMove: () -> Unit = {},
+    onOpenFreeUpSpace: () -> Unit = {},
+    onOpenUnifiedSearch: () -> Unit = {},
+    onOpenPowerTools: () -> Unit = {},
     onOpenAudio: (List<StorageItem>, StorageItem) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
@@ -281,33 +286,65 @@ fun DrivesScreen(
         topBar = {
             Surface(Modifier.fillMaxWidth(), color = PureWhite) {
                 Column {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (state.isSelectionMode) {
-                            IconButton(onClick = { viewModel.clearSelection() }) {
-                                Icon(Icons.Rounded.Close, "Cancel selection")
-                            }
-                            Text(
-                                "${state.selectedIds.size} selected",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { viewModel.selectAll() }) {
-                                Icon(Icons.Rounded.SelectAll, "Select all")
+                    if (state.isSelectionMode) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { viewModel.clearSelection() }) {
+                                    Icon(Icons.Rounded.Close, "Cancel selection")
+                                }
+                                Text(
+                                    "${state.selectedIds.size} selected",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { viewModel.selectAll() }) {
+                                    Icon(Icons.Rounded.SelectAll, "Select all")
+                                }
                             }
                             if (state.section != DriveSection.TRASH) {
-                                IconButton(onClick = { viewModel.downloadSelected() }) {
-                                    Icon(Icons.Rounded.Download, "Download selected")
-                                }
-                                IconButton(onClick = { confirmBulkDelete = true }) {
-                                    Icon(Icons.Rounded.Delete, "Move selected to trash")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    @Composable
+                                    fun driveSelAction(
+                                        icon: androidx.compose.ui.graphics.vector.ImageVector,
+                                        label: String,
+                                        destructive: Boolean = false,
+                                        onClick: () -> Unit
+                                    ) {
+                                        val tint = if (destructive) DangerRed else TextPrimary
+                                        Column(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(onClick = onClick)
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+                                        }
+                                    }
+                                    driveSelAction(Icons.Rounded.DriveFileMove, "Move") { viewModel.openFolderPickerMulti(copy = false) }
+                                    driveSelAction(Icons.Rounded.ContentCopy, "Copy") { viewModel.openFolderPickerMulti(copy = true) }
+                                    driveSelAction(Icons.Rounded.Download, "Download") { viewModel.downloadSelected() }
+                                    driveSelAction(Icons.Rounded.Delete, "Delete", destructive = true) { confirmBulkDelete = true }
                                 }
                             }
-                        } else {
+                        }
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Column(Modifier.weight(1f)) {
                                 Text("Google Drive", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                                 Text(
@@ -366,7 +403,10 @@ fun DrivesScreen(
                                     onAddAccount = { launchAccountPicker() },
                                     onSignOut = { signOutFor = it },
                                     onOpenTransfers = onOpenTransfers,
-                                    onOpenAutoMove = onOpenAutoMove
+                                    onOpenAutoMove = onOpenAutoMove,
+                                    onOpenFreeUpSpace = onOpenFreeUpSpace,
+                                    onOpenUnifiedSearch = onOpenUnifiedSearch,
+                                    onOpenPowerTools = onOpenPowerTools
                                 )
                             }
                         }
@@ -659,8 +699,10 @@ fun DrivesScreen(
             itemCount = 1,
             itemName = item.name,
             trashMode = true,
+            allowPermanentToggle = true,
             onDismiss = { trashFor = null },
-            onConfirm = { viewModel.trash(item); trashFor = null }
+            onConfirm = { viewModel.trash(item); trashFor = null },
+            onConfirmPermanent = { viewModel.deleteForever(item); trashFor = null }
         )
     }
 
@@ -668,8 +710,10 @@ fun DrivesScreen(
         ConfirmDeleteDialog(
             itemCount = state.selectedIds.size,
             trashMode = true,
+            allowPermanentToggle = true,
             onDismiss = { confirmBulkDelete = false },
-            onConfirm = { confirmBulkDelete = false; viewModel.deleteSelected() }
+            onConfirm = { confirmBulkDelete = false; viewModel.deleteSelected(deleteForever = false) },
+            onConfirmPermanent = { confirmBulkDelete = false; viewModel.deleteSelected(deleteForever = true) }
         )
     }
 
@@ -892,7 +936,10 @@ private fun AccountMenu(
     onAddAccount: () -> Unit,
     onSignOut: (DriveAccount) -> Unit,
     onOpenTransfers: () -> Unit,
-    onOpenAutoMove: () -> Unit
+    onOpenAutoMove: () -> Unit,
+    onOpenFreeUpSpace: () -> Unit,
+    onOpenUnifiedSearch: () -> Unit,
+    onOpenPowerTools: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
@@ -926,6 +973,21 @@ private fun AccountMenu(
                 text = { Text("Auto-Move Rules") },
                 leadingIcon = { Icon(Icons.Rounded.CloudUpload, null) },
                 onClick = { menuOpen = false; onOpenAutoMove() }
+            )
+            DropdownMenuItem(
+                text = { Text("Free Up Space") },
+                leadingIcon = { Icon(Icons.Rounded.CleaningServices, null) },
+                onClick = { menuOpen = false; onOpenFreeUpSpace() }
+            )
+            DropdownMenuItem(
+                text = { Text("Power Tools & Mark") },
+                leadingIcon = { Icon(Icons.Rounded.Build, null) },
+                onClick = { menuOpen = false; onOpenPowerTools() }
+            )
+            DropdownMenuItem(
+                text = { Text("Search Phone & Drives") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                onClick = { menuOpen = false; onOpenUnifiedSearch() }
             )
             if (active != null) {
                 val shortName = active.email.substringBefore("@")
@@ -1161,7 +1223,16 @@ private fun DriveFolderPicker(
         !sourceEmail.equals(state.destinationEmail, ignoreCase = true)
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (state.copy) "Copy to folder" else "Move to folder") },
+        title = {
+            Text(
+                when {
+                    state.items.size > 1 && state.copy -> "Copy ${state.items.size} items"
+                    state.items.size > 1 -> "Move ${state.items.size} items"
+                    state.copy -> "Copy to folder"
+                    else -> "Move to folder"
+                }
+            )
+        },
         text = {
             Column {
                 if (accounts.size > 1) {
@@ -1327,31 +1398,12 @@ private fun DriveMediaTile(
             .bounceClick(onClick = onClick, onLongClick = onLongClick, pressedScale = 0.97f),
         contentAlignment = Alignment.Center
     ) {
-        if (item.thumbnailUri != null) {
-            val request = remember(item.id, item.thumbnailUri, token) {
-                ImageRequest.Builder(context)
-                    .data(item.thumbnailUri)
-                    .size(300)
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .crossfade(false)
-                    .apply {
-                        if (token != null) addHeader("Authorization", "Bearer $token")
-                    }
-                    .build()
-            }
-            AsyncImage(
-                model = request,
-                contentDescription = item.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            FileCategoryIcon(
-                category = item.category,
-                isDirectory = item.isDirectory,
-                modifier = Modifier.size(44.dp)
-            )
-        }
+        DriveThumbnail(
+            item = item,
+            token = token,
+            sizePx = 300,
+            modifier = Modifier.fillMaxSize()
+        )
         if (item.category == FileCategory.VIDEOS) {
             Box(
                 modifier = Modifier
@@ -1420,22 +1472,15 @@ private fun DriveRow(
             }
             Spacer(Modifier.width(10.dp))
         }
-        val hasThumb = !item.isDirectory && item.thumbnailUri != null && token != null
-        if (hasThumb) {
-            val request = remember(item.id, token) {
-                ImageRequest.Builder(context)
-                    .data(item.thumbnailUri)
-                    .addHeader("Authorization", "Bearer $token")
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .size(128)
-                    .crossfade(false)
-                    .build()
-            }
-            Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(SurfaceVariant)) {
-                AsyncImage(request, item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            }
+        if (!item.isDirectory) {
+            DriveThumbnail(
+                item = item,
+                token = token,
+                sizePx = 128,
+                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(SurfaceVariant)
+            )
         } else {
-            FileCategoryIcon(category = item.category, isDirectory = item.isDirectory, modifier = Modifier.size(46.dp))
+            FileCategoryIcon(category = item.category, isDirectory = true, modifier = Modifier.size(46.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -1449,6 +1494,72 @@ private fun DriveRow(
         }
         if (!selectionMode) {
             IconButton(onClick = onMore) { Icon(Icons.Rounded.MoreVert, "More", tint = TextSecondary) }
+        }
+    }
+}
+
+/**
+ * Reliable Google Drive preview loader:
+ * 1) Always shows the colored category icon underneath (no blank grey squares while loading/offline).
+ * 2) Tries thumbnailLink with Bearer header -> retries thumbnailLink without Bearer (for signed lh3 URLs)
+ *    -> falls back to direct Drive mediaUrl for images when an offline-cached thumbnailLink has expired.
+ */
+@Composable
+private fun DriveThumbnail(
+    item: StorageItem,
+    token: String?,
+    sizePx: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val fileId = remember(item.id) { item.id.removePrefix("drive_") }
+    val isDriveImage = item.category == FileCategory.IMAGES
+    var stage by remember(item.id, item.thumbnailUri, token) {
+        mutableStateOf(
+            when {
+                item.thumbnailUri != null -> 0
+                isDriveImage && token != null -> 2
+                else -> 3
+            }
+        )
+    }
+
+    Box(modifier, contentAlignment = Alignment.Center) {
+        FileCategoryIcon(
+            category = item.category,
+            isDirectory = item.isDirectory,
+            modifier = Modifier.fillMaxSize()
+        )
+        val url: String? = when (stage) {
+            0, 1 -> item.thumbnailUri
+            2 -> if (isDriveImage && token != null) com.glarry.filemanager.data.drive.GoogleDriveProvider.mediaUrl(fileId) else null
+            else -> null
+        }
+        if (url != null) {
+            val req = remember(url, stage, token, sizePx) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .size(sizePx)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .crossfade(true)
+                    .apply {
+                        if (stage != 1 && token != null) addHeader("Authorization", "Bearer $token")
+                    }
+                    .build()
+            }
+            AsyncImage(
+                model = req,
+                contentDescription = item.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                onError = {
+                    stage = when {
+                        stage == 0 -> 1
+                        stage == 1 && isDriveImage && token != null -> 2
+                        else -> 3
+                    }
+                }
+            )
         }
     }
 }

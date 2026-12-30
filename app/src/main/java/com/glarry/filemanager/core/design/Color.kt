@@ -81,6 +81,48 @@ val AmoledPalette = DarkPalette.copy(
     border = Color(0xFF383F4B),
 )
 
+/** Warm cream & blush editorial palette inspired by Mark. */
+val MarkLightPalette = GlarryPalette(
+    surface = Color(0xFFFAF4F2),
+    background = Color(0xFFF5ECE9),
+    surfaceVariant = Color(0xFFF2E3DE),
+    divider = Color(0xFFEADBD6),
+    border = Color(0xFFDECAC3),
+    textPrimary = Color(0xFF2C2220),
+    textSecondary = Color(0xFF6E5D58),
+    textTertiary = Color(0xFF9C8A84),
+    accent = Color(0xFF5B4641),
+    accentHover = Color(0xFF453430),
+    accentSoft = Color(0xFFF6DDD7),
+    success = Color(0xFF2E7D5B),
+    successSoft = Color(0xFFDDEEE6),
+    warning = Color(0xFFB7791F),
+    warningSoft = Color(0xFFF7EBD2),
+    danger = Color(0xFFB9433D),
+    dangerSoft = Color(0xFFF8DFDD),
+)
+
+/** Warm espresso-charcoal & rose-sand dark palette inspired by Mark. */
+val MarkDarkPalette = GlarryPalette(
+    surface = Color(0xFF171312),
+    background = Color(0xFF120E0D),
+    surfaceVariant = Color(0xFF241D1B),
+    divider = Color(0xFF302623),
+    border = Color(0xFF453834),
+    textPrimary = Color(0xFFF5ECE9),
+    textSecondary = Color(0xFFB8A6A0),
+    textTertiary = Color(0xFF85736D),
+    accent = Color(0xFFE8BDB4),
+    accentHover = Color(0xFFF2CFC7),
+    accentSoft = Color(0xFF3A2A26),
+    success = Color(0xFF8CCBA6),
+    successSoft = Color(0xFF1B3025),
+    warning = Color(0xFFE8C17B),
+    warningSoft = Color(0xFF352B19),
+    danger = Color(0xFFEE9B94),
+    dangerSoft = Color(0xFF3D2220),
+)
+
 val LocalGlarryPalette = staticCompositionLocalOf { LightPalette }
 
 private val palette: GlarryPalette

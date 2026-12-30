@@ -35,9 +35,12 @@
     <!-- Notification permission for Android 13+ background transfers -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Foreground service for long-running transfers -->
+    <!-- Foreground service for long-running transfers & background audio -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:name=".GlarryApp"
@@ -56,6 +59,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:theme="@style/Theme.Glarry"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -84,6 +88,28 @@
             android:name=".data.transfer.ShareUploadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".data.audio.AudioPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <receiver
+            android:name=".data.screenshot.ScreenshotActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".data.screenshot.ScreenshotWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <activity
+            android:name=".feature.tools.ScreenshotPopupActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Glarry.MarkPopup" />
 
         <!-- WorkManager runs long transfers in a data-sync foreground service. -->
         <service

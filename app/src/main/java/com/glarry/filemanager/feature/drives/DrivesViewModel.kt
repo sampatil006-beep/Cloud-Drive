@@ -67,15 +67,17 @@ data class DrivesUiState(
 }
 
 data class FolderPickerState(
-    val item: StorageItem,
+    val items: List<StorageItem>,
     val copy: Boolean,
-    val destinationEmail: String = item.accountId ?: "",
+    val destinationEmail: String = items.firstOrNull()?.accountId ?: "",
     val path: List<Pair<String, String>> = listOf("root" to "My Drive"),
     val folders: List<StorageItem> = emptyList(),
     val isLoading: Boolean = true,
     val isWorking: Boolean = false,
     val error: String? = null
-)
+) {
+    val item: StorageItem get() = items.first()
+}
 
 class DrivesViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as GlarryApp).container
@@ -398,6 +400,24 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
         search("")
     }
 
+    fun openFolderFromSearch(accountEmail: String, folderId: String, folderName: String) {
+        val currentEmail = _uiState.value.activeAccount?.email
+        if (currentEmail != null && !currentEmail.equals(accountEmail, ignoreCase = true)) {
+            viewModelScope.launch { repository.accountManager.switchAccount(accountEmail) }
+        }
+        _uiState.update {
+            it.copy(
+                section = DriveSection.MY_DRIVE,
+                query = "",
+                folderPath = listOf("root" to "My Drive", folderId to folderName),
+                files = emptyList(),
+                nextPageToken = null,
+                selectedIds = emptySet()
+            )
+        }
+        load(reset = true)
+    }
+
     fun navigateIntoFolder(folder: StorageItem) {
         val id = folder.id.removePrefix("drive_")
         _uiState.update {
@@ -527,12 +547,17 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteSelected() {
+    fun deleteSelected(deleteForever: Boolean = false) {
         val state = _uiState.value
         val chosen = state.files.filter { it.id in state.selectedIds }
         if (chosen.isEmpty()) return
         viewModelScope.launch {
-            _uiState.update { it.copy(busyLabel = "Moving ${chosen.size} items to trash…") }
+            _uiState.update {
+                it.copy(
+                    busyLabel = if (deleteForever) "Deleting ${chosen.size} items forever…"
+                    else "Moving ${chosen.size} items to trash…"
+                )
+            }
             var failed = 0
             val removed = mutableListOf<String>()
             chosen.forEach { item ->
@@ -542,7 +567,7 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
                     return@forEach
                 }
                 val fileId = item.id.removePrefix("drive_")
-                val result = provider.trash(email, fileId)
+                val result = if (deleteForever) provider.deleteForever(email, fileId) else provider.trash(email, fileId)
                 if (result.isSuccess) {
                     indexDao.delete(email, fileId)
                     removed += item.id
@@ -558,9 +583,10 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
                     selectedIds = emptySet(),
                     files = it.files.filterNot { f -> f.id in removed },
                     message = when {
+                        failed == 0 && deleteForever -> "${removed.size} items deleted forever"
                         failed == 0 -> "${removed.size} items moved to Drive trash"
-                        removed.isEmpty() -> "Couldn't move the selected items"
-                        else -> "${removed.size} moved, $failed failed"
+                        removed.isEmpty() -> "Couldn't delete the selected items"
+                        else -> "${removed.size} processed, $failed failed"
                     }
                 )
             }
@@ -746,7 +772,16 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openFolderPicker(item: StorageItem, copy: Boolean) {
         val defaultEmail = item.accountId ?: _uiState.value.activeAccount?.email ?: ""
-        _folderPicker.value = FolderPickerState(item = item, copy = copy, destinationEmail = defaultEmail)
+        _folderPicker.value = FolderPickerState(items = listOf(item), copy = copy, destinationEmail = defaultEmail)
+        loadPickerFolders("root")
+    }
+
+    fun openFolderPickerMulti(copy: Boolean) {
+        val state = _uiState.value
+        val chosen = state.files.filter { it.id in state.selectedIds }
+        if (chosen.isEmpty()) return
+        val defaultEmail = chosen.first().accountId ?: state.activeAccount?.email ?: ""
+        _folderPicker.value = FolderPickerState(items = chosen, copy = copy, destinationEmail = defaultEmail)
         loadPickerFolders("root")
     }
 
@@ -802,81 +837,104 @@ class DrivesViewModel(application: Application) : AndroidViewModel(application) 
 
     fun confirmFolderPicker() {
         val picker = _folderPicker.value ?: return
-        val sourceEmail = picker.item.accountId ?: _uiState.value.activeAccount?.email ?: return
+        val targets = picker.items
+        if (targets.isEmpty()) return
+        val sourceEmail = targets.first().accountId ?: _uiState.value.activeAccount?.email ?: return
         val destinationEmail = picker.destinationEmail.ifBlank { sourceEmail }
         val destination = picker.path.last().first
         val destFolderName = picker.path.last().second
         val isCrossAccount = !sourceEmail.equals(destinationEmail, ignoreCase = true)
 
         if (!isCrossAccount) {
-            val itemParent = picker.item.parentId ?: currentParentId()
-            if (!picker.copy && destination == itemParent) {
+            if (!picker.copy && targets.size == 1 && destination == (targets.first().parentId ?: currentParentId())) {
                 _folderPicker.value = picker.copy(error = "This item is already in that folder")
                 return
             }
             viewModelScope.launch {
                 _folderPicker.update { it?.copy(isWorking = true, error = null) }
-                val fileId = picker.item.id.removePrefix("drive_")
-                val result = if (picker.copy) {
-                    provider.copyFile(sourceEmail, fileId, "Copy of ${picker.item.name}", destination)
-                } else {
-                    provider.move(sourceEmail, fileId, destination)
+                var okCount = 0
+                var failCount = 0
+                var lastErr: Throwable? = null
+                for (t in targets) {
+                    val fileId = t.id.removePrefix("drive_")
+                    val result = if (picker.copy) {
+                        provider.copyFile(sourceEmail, fileId, "Copy of ${t.name}", destination)
+                    } else {
+                        provider.move(sourceEmail, fileId, destination)
+                    }
+                    if (result.isSuccess) okCount++
+                    else { failCount++; lastErr = result.exceptionOrNull() }
                 }
-                if (result.isSuccess) {
+                if (okCount > 0) {
                     syncManager.enqueue(sourceEmail)
                     _folderPicker.value = null
-                    _uiState.update {
-                        it.copy(message = if (picker.copy) "Copied to $destFolderName" else "Moved to $destFolderName")
+                    val verb = if (picker.copy) "Copied" else "Moved"
+                    val msg = when {
+                        failCount == 0 && targets.size == 1 -> "$verb to $destFolderName"
+                        failCount == 0 -> "$verb $okCount items to $destFolderName"
+                        else -> "$verb $okCount, failed $failCount"
                     }
+                    _uiState.update { it.copy(selectedIds = emptySet(), message = msg) }
                     load(reset = true, refreshing = true)
                 } else {
                     _folderPicker.update {
-                        it?.copy(isWorking = false, error = DriveAuth.friendlyMessage(result.exceptionOrNull() ?: Exception("Operation failed")))
+                        it?.copy(isWorking = false, error = DriveAuth.friendlyMessage(lastErr ?: Exception("Operation failed")))
                     }
                 }
             }
         } else {
-            // Cross-account server-side Copy/Move (0 MB phone data)
+            // Cross-account server-side Copy/Move (0 MB phone data) — supports single & multi-select!
             _folderPicker.value = null
             val verb = if (picker.copy) "Copying" else "Moving"
             viewModelScope.launch {
-                _uiState.update { it.copy(busyLabel = "$verb ${picker.item.name} to $destinationEmail…") }
-                val result = provider.crossAccountTransfer(
-                    sourceEmail = sourceEmail,
-                    destEmail = destinationEmail,
-                    item = picker.item,
-                    destParentId = destination,
-                    move = !picker.copy,
-                    onProgress = { done, total, currentName ->
-                        val label = if (total > 1) "$verb $done/$total: $currentName…" else "$verb $currentName…"
-                        _uiState.update { it.copy(busyLabel = label) }
+                var okItems = 0
+                var failedItems = 0
+                var anyTrashed = false
+                var firstErr: String? = null
+                for ((idx, target) in targets.withIndex()) {
+                    val prefix = if (targets.size > 1) "${idx + 1}/${targets.size}: " else ""
+                    _uiState.update { it.copy(busyLabel = "$verb $prefix${target.name}…") }
+                    val res = provider.crossAccountTransfer(
+                        sourceEmail = target.accountId ?: sourceEmail,
+                        destEmail = destinationEmail,
+                        item = target,
+                        destParentId = destination,
+                        move = !picker.copy,
+                        onProgress = { done, total, currentName ->
+                            val label = if (targets.size > 1) "$verb $prefix$currentName…"
+                            else if (total > 1) "$verb $done/$total: $currentName…"
+                            else "$verb $currentName…"
+                            _uiState.update { it.copy(busyLabel = label) }
+                        }
+                    )
+                    res.onSuccess { r ->
+                        if (r.failedCount == 0) {
+                            okItems++
+                            if (r.trashedSource) anyTrashed = true
+                        } else {
+                            failedItems++
+                            if (firstErr == null) firstErr = r.firstError
+                        }
+                    }.onFailure { e ->
+                        failedItems++
+                        if (firstErr == null) firstErr = DriveAuth.friendlyMessage(e)
                     }
-                )
-                result.onSuccess { res ->
-                    syncManager.enqueue(sourceEmail)
-                    syncManager.enqueue(destinationEmail)
-                    val msg = when {
-                        res.failedCount > 0 ->
-                            "Copied ${res.copiedCount}, failed ${res.failedCount}. Original kept safe." +
-                                (res.firstError?.let { " ($it)" } ?: "")
-                        !picker.copy && res.trashedSource ->
-                            "Moved to $destFolderName ($destinationEmail). Original in Trash."
-                        !picker.copy && !res.trashedSource ->
-                            "Copied to $destFolderName ($destinationEmail), couldn't move original to Trash."
-                        else ->
-                            "Copied to $destFolderName ($destinationEmail)"
-                    }
-                    _uiState.update { it.copy(busyLabel = null, message = msg) }
-                    if (!picker.copy && res.trashedSource) {
-                        load(reset = true, refreshing = true)
-                    }
-                }.onFailure { e ->
-                    _uiState.update {
-                        it.copy(
-                            busyLabel = null,
-                            message = DriveAuth.friendlyMessage(e)
-                        )
-                    }
+                }
+                syncManager.enqueue(sourceEmail)
+                syncManager.enqueue(destinationEmail)
+                val msg = when {
+                    okItems == 0 -> "Failed: ${firstErr ?: "check permissions"}"
+                    failedItems > 0 -> "${if (picker.copy) "Copied" else "Moved"} $okItems, failed $failedItems. Failed originals kept safe."
+                    !picker.copy && anyTrashed ->
+                        if (targets.size == 1) "Moved to $destFolderName ($destinationEmail). Original in Trash."
+                        else "Moved $okItems items to $destFolderName ($destinationEmail). Originals in Trash."
+                    else ->
+                        if (targets.size == 1) "Copied to $destFolderName ($destinationEmail)"
+                        else "Copied $okItems items to $destFolderName ($destinationEmail)"
+                }
+                _uiState.update { it.copy(busyLabel = null, selectedIds = emptySet(), message = msg) }
+                if (!picker.copy && anyTrashed) {
+                    load(reset = true, refreshing = true)
                 }
             }
         }

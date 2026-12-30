@@ -1,7 +1,23 @@
 package com.glarry.filemanager.feature.preview
 
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.util.Rational
 import androidx.annotation.OptIn
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.media3.common.PlaybackParameters
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -25,7 +41,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.verticalScroll
@@ -130,6 +148,8 @@ fun MediaViewer(
     var confirmDelete by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var driveToken by remember { mutableStateOf<String?>(null) }
+    var playbackSpeed by remember { mutableStateOf(1.0f) }
+    var speedMenuOpen by remember { mutableStateOf(false) }
 
     val current: MediaEntry? = list.getOrNull(pagerState.currentPage)
     val settled: MediaEntry? = list.getOrNull(pagerState.settledPage)
@@ -154,6 +174,10 @@ fun MediaViewer(
     DisposableEffect(Unit) { onDispose { player.release() } }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
         player.pause()
+    }
+
+    LaunchedEffect(playbackSpeed) {
+        player.playbackParameters = PlaybackParameters(playbackSpeed)
     }
 
     LaunchedEffect(settled?.id, driveToken) {
@@ -316,6 +340,37 @@ fun MediaViewer(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.7f)
                                 )
+                            }
+                            if (current?.isVideo == true) {
+                                Box {
+                                    TextButton(onClick = { speedMenuOpen = true }) {
+                                        Icon(Icons.Rounded.Speed, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("${playbackSpeed}x", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                    DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                                            DropdownMenuItem(
+                                                text = { Text("${spd}x") },
+                                                onClick = { playbackSpeed = spd; speedMenuOpen = false }
+                                            )
+                                        }
+                                    }
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    IconButton(onClick = {
+                                        val act = context as? Activity ?: return@IconButton
+                                        runCatching {
+                                            act.enterPictureInPictureMode(
+                                                PictureInPictureParams.Builder()
+                                                    .setAspectRatio(Rational(16, 9))
+                                                    .build()
+                                            )
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.PictureInPictureAlt, "Picture in Picture", tint = Color.White)
+                                    }
+                                }
                             }
                             IconButton(onClick = { showOptions = true }) {
                                 Icon(Icons.Rounded.MoreVert, "Options", tint = Color.White)
@@ -519,8 +574,28 @@ private fun VideoPage(
     onLongPress: () -> Unit
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    var gestureLabel by remember { mutableStateOf<String?>(null) }
+    var gestureIsVolume by remember { mutableStateOf(false) }
+    var seekBadge by remember { mutableStateOf<String?>(null) }
+    var seekToken by remember { mutableStateOf(0) }
+    var gestureToken by remember { mutableStateOf(0) }
+
+    LaunchedEffect(seekToken) {
+        if (seekBadge != null) {
+            kotlinx.coroutines.delay(700L)
+            seekBadge = null
+        }
+    }
+    LaunchedEffect(gestureToken) {
+        if (gestureLabel != null) {
+            kotlinx.coroutines.delay(900L)
+            gestureLabel = null
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        // Poster frame (also what you see while swiping between videos).
         val poster = remember(entry.id, driveToken) {
             when {
                 entry.localPath != null -> ImageRequest.Builder(context).data(File(entry.localPath)).build()
@@ -543,6 +618,7 @@ private fun VideoPage(
         }
 
         if (active) {
+            var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
@@ -550,6 +626,7 @@ private fun VideoPage(
                         useController = true
                         controllerShowTimeoutMs = 2500
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        playerViewRef = this
                     }
                 },
                 onRelease = { it.player = null },
@@ -560,6 +637,93 @@ private fun VideoPage(
                     )
                     .padding(bottom = 76.dp)
             )
+
+            // Gesture layer covering video area above ExoPlayer seekbar:
+            // double-tap left/right = -10s/+10s, vertical drag left = brightness, right = volume.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 80.dp, bottom = 150.dp)
+                    .pointerInput(player) {
+                        detectTapGestures(
+                            onTap = {
+                                playerViewRef?.let { pv ->
+                                    if (pv.isControllerFullyVisible) pv.hideController() else pv.showController()
+                                }
+                            },
+                            onDoubleTap = { offset ->
+                                val forward = offset.x > size.width / 2f
+                                val delta = if (forward) 10_000L else -10_000L
+                                val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                                player.seekTo((player.currentPosition + delta).coerceIn(0L, maxDur))
+                                seekBadge = if (forward) "+10s »" else "« -10s"
+                                seekToken++
+                            },
+                            onLongPress = { onLongPress() }
+                        )
+                    }
+                    .pointerInput(activity) {
+                        var brightness = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        var volAcc = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                        var isRightSide = false
+                        detectVerticalDragGestures(
+                            onDragStart = { start ->
+                                isRightSide = start.x > size.width / 2f
+                                brightness = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                                volAcc = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                val frac = -dragAmount / size.height.coerceAtLeast(1).toFloat()
+                                if (isRightSide) {
+                                    volAcc = (volAcc + frac * maxVol * 1.4f).coerceIn(0f, maxVol.toFloat())
+                                    val newVol = volAcc.toInt()
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
+                                    gestureIsVolume = true
+                                    gestureLabel = "${((newVol * 100f) / maxVol).toInt()}%"
+                                } else if (activity != null) {
+                                    brightness = (brightness + frac * 1.4f).coerceIn(0.02f, 1f)
+                                    activity.window.attributes = activity.window.attributes.apply {
+                                        screenBrightness = brightness
+                                    }
+                                    gestureIsVolume = false
+                                    gestureLabel = "${(brightness * 100f).toInt()}%"
+                                }
+                                gestureToken++
+                            }
+                        )
+                    }
+            )
+
+            seekBadge?.let { txt ->
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                ) {
+                    Text(txt, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            gestureLabel?.let { txt ->
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 100.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.75f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        if (gestureIsVolume) Icons.Rounded.VolumeUp else Icons.Rounded.Brightness6,
+                        null, tint = Color.White, modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(txt, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
         } else {
             Box(
                 Modifier

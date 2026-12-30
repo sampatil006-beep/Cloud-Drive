@@ -58,7 +58,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
+import java.io.File
 import com.glarry.filemanager.core.common.Formatters
 import com.glarry.filemanager.core.design.AccentBlue
 import com.glarry.filemanager.core.design.AccentBlueSoft
@@ -84,6 +87,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateCategory: (FileCategory) -> Unit,
     onNavigateFiles: () -> Unit,
+    onNavigateStorageRoot: (File) -> Unit = { onNavigateFiles() },
     onNavigateDrives: () -> Unit,
     onNavigateProjects: () -> Unit,
     onNavigateDownloads: () -> Unit,
@@ -91,6 +95,7 @@ fun HomeScreen(
     onOpenImages: (List<StorageItem>, Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.loadData() }
 
     Scaffold(
         topBar = {
@@ -145,12 +150,36 @@ fun HomeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // Storage Bar
-            StorageUsageBar(
-                usedBytes = state.usedStorageBytes,
-                totalBytes = state.totalStorageBytes,
-                label = "Internal Storage"
-            )
+            // Internal Storage Bar (clickable → opens Internal Storage in Files)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onNavigateFiles() }
+            ) {
+                StorageUsageBar(
+                    usedBytes = state.usedStorageBytes,
+                    totalBytes = state.totalStorageBytes,
+                    label = "Internal Storage"
+                )
+            }
+
+            // Mounted SD Card / OTG USB Drives directly underneath (clickable!)
+            state.extraVolumes.forEach { vol ->
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onNavigateStorageRoot(vol.directory) }
+                ) {
+                    StorageUsageBar(
+                        usedBytes = vol.usedBytes,
+                        totalBytes = vol.totalBytes,
+                        label = vol.label
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 

@@ -1,6 +1,12 @@
 package com.glarry.filemanager.feature.settings
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,15 +25,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.ui.platform.LocalContext
+import com.glarry.filemanager.core.security.AppLockPreferences
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -41,10 +57,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,11 +88,23 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onOpenTransfers: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
-    onOpenAutoMove: () -> Unit = {}
+    onOpenAutoMove: () -> Unit = {},
+    onOpenFreeUpSpace: () -> Unit = {},
+    onOpenUnifiedSearch: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
+    onOpenPowerTools: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val appLockEnabled by AppLockPreferences.enabled.collectAsState()
     val state by viewModel.uiState.collectAsState()
     val themeMode by ThemePreferences.mode.collectAsState()
     val dynamicColor by ThemePreferences.dynamicColor.collectAsState()
+    var appearanceExpanded by rememberSaveable { mutableStateOf(false) }
+    val appearanceChevronRotation by animateFloatAsState(
+        targetValue = if (appearanceExpanded) 180f else 0f,
+        label = "appearanceChevron"
+    )
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.statusMessage) {
@@ -127,62 +159,120 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, BorderSubtle),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Column(Modifier.padding(vertical = 6.dp)) {
-                    ThemeMode.values().forEach { mode ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { ThemePreferences.setMode(mode) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = themeMode == mode,
-                                onClick = { ThemePreferences.setMode(mode) },
-                                colors = glarryRadioColors()
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { appearanceExpanded = !appearanceExpanded }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = AccentBlue,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Theme",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    mode.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                if (mode == ThemeMode.SYSTEM) {
-                                    Text(
-                                        "Matches your phone's dark mode",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
+                            val dynamicSuffix = if (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                dynamicColor &&
+                                themeMode != ThemeMode.AMOLED &&
+                                themeMode != ThemeMode.MARK_LIGHT &&
+                                themeMode != ThemeMode.MARK_DARK
+                            ) {
+                                " • Wallpaper colours"
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = "${themeMode.label}$dynamicSuffix",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = if (appearanceExpanded) "Collapse" else "Expand",
+                            tint = TextSecondary,
+                            modifier = Modifier.rotate(appearanceChevronRotation)
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = appearanceExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(Modifier.padding(bottom = 6.dp)) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = BorderSubtle
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            ThemeMode.values().forEach { mode ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { ThemePreferences.setMode(mode) }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = themeMode == mode,
+                                        onClick = { ThemePreferences.setMode(mode) },
+                                        colors = glarryRadioColors()
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            mode.label,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        if (mode == ThemeMode.SYSTEM) {
+                                            Text(
+                                                "Matches your phone's dark mode",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Use wallpaper colours",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            "Material You. Applies to Light and Dark; AMOLED keeps its pure black look.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Switch(
+                                        checked = dynamicColor,
+                                        onCheckedChange = { ThemePreferences.setDynamicColor(it) },
+                                        colors = glarrySwitchColors()
                                     )
                                 }
                             }
-                        }
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Use wallpaper colours",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    "Material You. Applies to Light and Dark; AMOLED keeps its pure black look.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Switch(
-                                checked = dynamicColor,
-                                onCheckedChange = { ThemePreferences.setDynamicColor(it) },
-                                colors = glarrySwitchColors()
-                            )
                         }
                     }
                 }
@@ -217,6 +307,58 @@ fun SettingsScreen(
                         subtitle = "Move Downloads, APKs or MP3s to Drive automatically",
                         onClick = onOpenAutoMove
                     )
+                    ToolRow(
+                        icon = Icons.Rounded.CleaningServices,
+                        title = "Free Up Space",
+                        subtitle = "Delete local copies already MD5-verified on Drive",
+                        onClick = onOpenFreeUpSpace
+                    )
+                    ToolRow(
+                        icon = Icons.Rounded.Search,
+                        title = "Search Phone & All Drives",
+                        subtitle = "Find files across phone & every connected Google account",
+                        onClick = onOpenUnifiedSearch
+                    )
+                    ToolRow(
+                        icon = Icons.Rounded.Build,
+                        title = "Power Tools & Mark Screenshots",
+                        subtitle = "Analyzer, Batch Rename, Drive Audit, Link Saver, Junk, Shredder & more",
+                        onClick = onOpenPowerTools
+                    )
+                    ToolRow(
+                        icon = Icons.Rounded.Lock,
+                        title = "Encrypted Vault",
+                        subtitle = "AES-256-GCM encryption before saving or uploading",
+                        onClick = onOpenVault
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Security, null, tint = AccentBlue, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("App Lock", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Require fingerprint, face, or screen lock to open CLOUD",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = appLockEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable && !AppLockPreferences.canAuthenticate(context)) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Set up screen lock or fingerprint in phone settings first")
+                                    }
+                                } else {
+                                    AppLockPreferences.setEnabled(context, enable)
+                                }
+                            },
+                            colors = glarrySwitchColors()
+                        )
+                    }
                     ToolRow(
                         icon = Icons.Rounded.Delete,
                         title = "Trash",

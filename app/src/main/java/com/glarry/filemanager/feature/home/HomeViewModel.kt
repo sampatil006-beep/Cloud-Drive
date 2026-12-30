@@ -20,10 +20,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+data class StorageVolumeUi(
+    val label: String,
+    val directory: File,
+    val usedBytes: Long,
+    val totalBytes: Long
+)
 
 data class HomeUiState(
     val usedStorageBytes: Long = 0L,
     val totalStorageBytes: Long = 0L,
+    val extraVolumes: List<StorageVolumeUi> = emptyList(),
     val recentFiles: List<RecentFileEntity> = emptyList(),
     val quickImages: List<StorageItem> = emptyList(),
     val connectedDrives: List<DriveAccount> = emptyList(),
@@ -80,10 +89,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             }
             val images = imageResult.getOrDefault(emptyList())
 
+            val extras = withContext(Dispatchers.IO) {
+                repository.getStorageRoots().drop(1).mapNotNull { (label, dir) ->
+                    runCatching {
+                        val stat = StatFs(dir.path)
+                        val blockSize = stat.blockSizeLong
+                        val totalBlocks = stat.blockCountLong
+                        val availBlocks = stat.availableBlocksLong
+                        StorageVolumeUi(
+                            label = label,
+                            directory = dir,
+                            usedBytes = (totalBlocks - availBlocks) * blockSize,
+                            totalBytes = totalBlocks * blockSize
+                        )
+                    }.getOrNull()
+                }
+            }
+
             _uiState.update {
                 it.copy(
                     usedStorageBytes = used,
                     totalStorageBytes = total,
+                    extraVolumes = extras,
                     quickImages = images,
                     mediaError = imageResult.exceptionOrNull()?.message,
                     isLoading = false

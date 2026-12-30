@@ -50,18 +50,54 @@ class FileRepository(private val context: Context) {
     suspend fun getFilesByExtensions(extensions: List<String>): List<StorageItem> =
         localProvider.queryFiles(extensions)
 
-    /** Internal storage plus any SD card / USB volume that is mounted. */
+    /** Internal storage plus any SD card / USB OTG volume currently mounted. */
     fun getStorageRoots(): List<Pair<String, File>> {
-        val roots = mutableListOf("Internal storage" to localProvider.getRootDirectory())
+        val primary = localProvider.getRootDirectory()
+        val roots = mutableListOf("Internal storage" to primary)
+        val seen = mutableSetOf(primary.absolutePath)
+
+        fun addIfValid(label: String, dir: File?) {
+            if (dir == null) return
+            val path = dir.absolutePath
+            if (path in seen) return
+            if (dir.exists() && dir.isDirectory && dir.canRead()) {
+                seen.add(path)
+                roots.add(label to dir)
+            }
+        }
+
         try {
             val sm = context.getSystemService(Context.STORAGE_SERVICE) as android.os.storage.StorageManager
             for (v in sm.storageVolumes) {
-                val dir = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) v.directory else null
-                if (v.isRemovable && dir != null && dir.exists()) {
-                    roots.add((v.getDescription(context) ?: "SD card") to dir)
+                if (!v.isRemovable) continue
+                if (v.state != android.os.Environment.MEDIA_MOUNTED &&
+                    v.state != android.os.Environment.MEDIA_MOUNTED_READ_ONLY
+                ) continue
+                val dir: File? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    v.directory
+                } else {
+                    runCatching {
+                        val path = v.javaClass.getMethod("getPath").invoke(v) as? String
+                        path?.let { File(it) }
+                    }.getOrNull()
+                }
+                val label = v.getDescription(context)?.takeIf { it.isNotBlank() } ?: "USB / SD"
+                addIfValid(label, dir)
+            }
+        } catch (_: Exception) { /* fall through to /storage scan */ }
+
+        // Fallback scan for OEM ROMs that mount USB OTG directly under /storage/<UUID>
+        runCatching {
+            val storageDir = File("/storage")
+            storageDir.listFiles()?.forEach { child ->
+                val name = child.name
+                if (child.isDirectory && name != "emulated" && name != "self" &&
+                    !name.startsWith("knox", ignoreCase = true)
+                ) {
+                    addIfValid("USB/SD ($name)", child)
                 }
             }
-        } catch (e: Exception) { /* no removable storage */ }
+        }
         return roots
     }
 

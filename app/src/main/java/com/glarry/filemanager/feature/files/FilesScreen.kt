@@ -51,9 +51,21 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.glarry.filemanager.domain.usecase.ArchiveFormat
+import com.glarry.filemanager.domain.usecase.ArchiveManager
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -159,7 +171,9 @@ fun FilesScreen(
     }
 
     val state by viewModel.uiState.collectAsState()
+    val liveQuickLinks by viewModel.quickLinksFlow.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshStorageRoots() }
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     var gridBounds by remember { mutableStateOf<Rect?>(null) }
@@ -194,6 +208,9 @@ fun FilesScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isSearchActive by remember { mutableStateOf(false) }
+    var extractToFor by remember { mutableStateOf<StorageItem?>(null) }
+    var passwordPromptFor by remember { mutableStateOf<Pair<StorageItem, File>?>(null) }
+    var compressItemsFor by remember { mutableStateOf<List<StorageItem>?>(null) }
 
     BackHandler(enabled = state.isSelectionMode || isSearchActive || !state.isAtRoot || state.safStack.isNotEmpty()) {
         when {
@@ -225,35 +242,66 @@ fun FilesScreen(
                 Column {
                     if (state.isSelectionMode) {
                         // Selection Mode Top Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = { viewModel.clearSelection() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Close Selection")
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { viewModel.clearSelection() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Selection")
+                                }
+                                Text(
+                                    text = "${state.selectedIds.size} selected",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { viewModel.selectAll() }) {
+                                    Icon(Icons.Default.SelectAll, contentDescription = "Select All")
+                                }
                             }
-                            Text(
-                                text = "${state.selectedIds.size} selected",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { viewModel.selectAll() }) {
-                                Icon(Icons.Default.SelectAll, contentDescription = "Select All")
-                            }
-                            IconButton(onClick = { FileActions.shareItems(context, viewModel.selectedItems()) }) {
-                                Icon(Icons.Default.Share, contentDescription = "Share")
-                            }
-                            IconButton(onClick = { viewModel.copySelected() }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy")
-                            }
-                            IconButton(onClick = { viewModel.cutSelected() }) {
-                                Icon(Icons.Default.ContentCut, contentDescription = "Cut")
-                            }
-                            IconButton(onClick = { showDeleteConfirmDialog = true }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                @Composable
+                                fun selAction(
+                                    icon: androidx.compose.ui.graphics.vector.ImageVector,
+                                    label: String,
+                                    destructive: Boolean = false,
+                                    onClick: () -> Unit
+                                ) {
+                                    val tint = if (destructive) com.glarry.filemanager.core.design.DangerRed else MaterialTheme.colorScheme.onSurface
+                                    Column(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClick = onClick)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+                                    }
+                                }
+                                selAction(Icons.Default.Share, "Share") { FileActions.shareItems(context, viewModel.selectedItems()) }
+                                selAction(Icons.Default.ContentCopy, "Copy") { viewModel.copySelected() }
+                                selAction(Icons.Default.ContentCut, "Cut") { viewModel.cutSelected() }
+                                selAction(Icons.Rounded.FolderZip, "Zip") { compressItemsFor = viewModel.selectedItems() }
+                                selAction(Icons.Rounded.Lock, "Vault") { viewModel.moveToVault(viewModel.selectedItems()) }
+                                if (state.selectedIds.size == 1) {
+                                    selAction(Icons.Default.Info, "Properties") {
+                                        viewModel.selectedItems().firstOrNull()?.let { detailsFor = it }
+                                    }
+                                }
+                                selAction(Icons.Default.Delete, "Delete", destructive = true) { showDeleteConfirmDialog = true }
                             }
                         }
                     } else {
@@ -505,7 +553,7 @@ fun FilesScreen(
                     )
                 }
             }
-            items(viewModel.quickLinks) { (label, dir) ->
+            items(liveQuickLinks) { (label, dir) ->
                 val here = state.safStack.isEmpty() && state.currentDirectory.absolutePath == dir.absolutePath
                 androidx.compose.material3.FilterChip(
                     selected = here,
@@ -513,6 +561,16 @@ fun FilesScreen(
                     label = { Text(label) },
                     colors = com.glarry.filemanager.core.design.glarryFilterChipColors(),
                     border = com.glarry.filemanager.core.design.glarryFilterChipBorder(here)
+                )
+            }
+            item {
+                FilterChip(
+                    selected = false,
+                    onClick = { treePicker.launch(null) },
+                    leadingIcon = { Icon(Icons.Rounded.Usb, null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Add OTG / USB") },
+                    colors = com.glarry.filemanager.core.design.glarryFilterChipColors(),
+                    border = com.glarry.filemanager.core.design.glarryFilterChipBorder(false)
                 )
             }
         }
@@ -615,16 +673,21 @@ fun FilesScreen(
         ConfirmDeleteDialog(
             itemCount = state.selectedIds.size,
             localTrash = state.safStack.isEmpty(),
+            allowPermanentToggle = state.safStack.isEmpty(),
             onDismiss = { showDeleteConfirmDialog = false },
             onConfirm = {
-                viewModel.deleteSelected()
+                viewModel.deleteSelected(deletePermanently = false)
+                showDeleteConfirmDialog = false
+            },
+            onConfirmPermanent = {
+                viewModel.deleteSelected(deletePermanently = true)
                 showDeleteConfirmDialog = false
             }
         )
     }
 
     actionsFor?.let { item ->
-        val isZip = item.extension.equals("zip", true)
+        val isArchive = item.file != null && ArchiveManager.isExtractable(item.extension)
         ItemActionsSheet(
             title = item.name,
             subtitle = if (item.isDirectory) "Folder" else com.glarry.filemanager.core.common.Formatters.formatFileSize(item.size),
@@ -636,9 +699,27 @@ fun FilesScreen(
                     }
                     add(SheetAction("Share", Icons.Default.Share) { FileActions.shareItems(context, listOf(item)) })
                 }
-                if (isZip) add(SheetAction("Extract here", Icons.Default.Unarchive) { viewModel.extractHere(item) })
+                if (isArchive) {
+                    add(SheetAction("Extract here", Icons.Default.Unarchive) {
+                        val dest = File(item.file!!.parentFile, item.file!!.nameWithoutExtension)
+                        viewModel.extractHere(item, onPasswordRequired = { passwordPromptFor = item to dest })
+                    })
+                    add(SheetAction("Extract to…", Icons.Rounded.Folder) {
+                        extractToFor = item
+                    })
+                }
+                if (item.file != null) {
+                    add(SheetAction("Compress (ZIP / 7z)", Icons.Rounded.FolderZip) {
+                        compressItemsFor = listOf(item)
+                    })
+                    if (!item.isDirectory) {
+                        add(SheetAction("Move to Vault", Icons.Rounded.Lock) {
+                            viewModel.moveToVault(listOf(item))
+                        })
+                    }
+                }
                 add(SheetAction("Rename", Icons.Default.Edit) { itemToRename = item })
-                add(SheetAction("Details", Icons.Default.Info) { detailsFor = item })
+                add(SheetAction(if (item.isDirectory) "Properties" else "Details", Icons.Default.Info) { detailsFor = item })
                 add(SheetAction("Delete", Icons.Default.Delete, destructive = true) { deleteSingle = item })
             },
             onDismiss = { actionsFor = null }
@@ -649,8 +730,109 @@ fun FilesScreen(
         ConfirmDeleteDialog(
             itemCount = 1, itemName = item.name,
             localTrash = item.file != null,
+            allowPermanentToggle = item.file != null,
             onDismiss = { deleteSingle = null },
-            onConfirm = { viewModel.deleteItems(listOf(item)); deleteSingle = null }
+            onConfirm = { viewModel.deleteItems(listOf(item), deletePermanently = false); deleteSingle = null },
+            onConfirmPermanent = { viewModel.deleteItems(listOf(item), deletePermanently = true); deleteSingle = null }
+        )
+    }
+
+    extractToFor?.let { archiveItem ->
+        val roots = liveQuickLinks.map { it.second }.distinctBy { it.absolutePath }
+        LocalExtractFolderDialog(
+            initialDir = archiveItem.file?.parentFile ?: state.currentDirectory,
+            quickDirs = liveQuickLinks,
+            onDismiss = { extractToFor = null },
+            onSelect = { chosenDir ->
+                extractToFor = null
+                val target = File(chosenDir, archiveItem.file?.nameWithoutExtension ?: "extracted")
+                viewModel.extractTo(archiveItem, target, onPasswordRequired = { passwordPromptFor = archiveItem to target })
+            }
+        )
+    }
+
+    passwordPromptFor?.let { (archiveItem, destDir) ->
+        var pw by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { passwordPromptFor = null },
+            title = { Text("Archive password") },
+            text = {
+                OutlinedTextField(
+                    value = pw,
+                    onValueChange = { pw = it },
+                    label = { Text("Password for ${archiveItem.name}") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val p = pw
+                    passwordPromptFor = null
+                    viewModel.extractTo(archiveItem, destDir, password = p)
+                }) { Text("Extract") }
+            },
+            dismissButton = { TextButton(onClick = { passwordPromptFor = null }) { Text("Cancel") } }
+        )
+    }
+
+    compressItemsFor?.let { itemsToZip ->
+        var archiveName by remember {
+            mutableStateOf(
+                if (itemsToZip.size == 1) itemsToZip.first().name.substringBeforeLast('.')
+                else "archive_${System.currentTimeMillis() / 1000}"
+            )
+        }
+        var format by remember { mutableStateOf(ArchiveFormat.ZIP) }
+        var password by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { compressItemsFor = null },
+            title = { Text("Compress ${itemsToZip.size} item${if (itemsToZip.size == 1) "" else "s"}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = archiveName,
+                        onValueChange = { archiveName = it },
+                        label = { Text("Archive name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ArchiveFormat.entries.forEach { f ->
+                            FilterChip(
+                                selected = format == f,
+                                onClick = { format = f },
+                                label = { Text(f.ext.uppercase()) },
+                                colors = com.glarry.filemanager.core.design.glarryFilterChipColors(),
+                                border = com.glarry.filemanager.core.design.glarryFilterChipBorder(format == f)
+                            )
+                        }
+                    }
+                    if (format == ArchiveFormat.ZIP) {
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = { Text("Password (optional, AES-256)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text("Note: 7z password creation isn't supported yet; use ZIP for AES-256 password protection.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val nm = archiveName
+                    val fm = format
+                    val pw = password.takeIf { fm == ArchiveFormat.ZIP && it.isNotEmpty() }
+                    compressItemsFor = null
+                    viewModel.compressItems(itemsToZip, nm, fm, pw)
+                }) { Text("Create .${format.ext}") }
+            },
+            dismissButton = { TextButton(onClick = { compressItemsFor = null }) { Text("Cancel") } }
         )
     }
 
@@ -664,4 +846,72 @@ fun FilesScreen(
             }
         )
     }
+}
+
+@Composable
+private fun LocalExtractFolderDialog(
+    initialDir: File,
+    quickDirs: List<Pair<String, File>>,
+    onDismiss: () -> Unit,
+    onSelect: (File) -> Unit
+) {
+    var currentDir by remember { mutableStateOf(initialDir) }
+    val subDirs = remember(currentDir) {
+        currentDir.listFiles()
+            ?.filter { it.isDirectory && !it.name.startsWith('.') }
+            ?.sortedBy { it.name.lowercase() }
+            .orEmpty()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Extract to…") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(quickDirs) { (label, dir) ->
+                        FilterChip(
+                            selected = currentDir.absolutePath == dir.absolutePath,
+                            onClick = { currentDir = dir },
+                            label = { Text(label) },
+                            colors = com.glarry.filemanager.core.design.glarryFilterChipColors(),
+                            border = com.glarry.filemanager.core.design.glarryFilterChipBorder(currentDir.absolutePath == dir.absolutePath)
+                        )
+                    }
+                }
+                Text(
+                    currentDir.absolutePath,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AccentBlue,
+                    maxLines = 2
+                )
+                currentDir.parentFile?.takeIf { it.canRead() }?.let { parent ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { currentDir = parent }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.ArrowBack, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Up (${parent.name.ifBlank { "/" }})", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                LazyColumn(Modifier.height(220.dp)) {
+                    items(subDirs, key = { it.absolutePath }) { d ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { currentDir = d }.padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Folder, null, tint = AccentBlue, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(d.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                            Icon(Icons.Rounded.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSelect(currentDir) }) { Text("Extract here") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

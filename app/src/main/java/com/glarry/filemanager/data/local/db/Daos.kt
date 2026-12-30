@@ -206,6 +206,12 @@ interface DriveIndexDao {
     )
     fun observeSearch(accountId: String, query: String, limit: Int = 500): Flow<List<DriveIndexEntity>>
 
+    @Query(
+        "SELECT * FROM drive_index WHERE isTrashed = 0 " +
+            "AND name LIKE '%' || :query || '%' ORDER BY modifiedAt DESC LIMIT :limit"
+    )
+    suspend fun searchAllAccounts(query: String, limit: Int = 300): List<DriveIndexEntity>
+
     @Query("SELECT * FROM drive_index WHERE accountId = :accountId AND fileId = :fileId LIMIT 1")
     suspend fun get(accountId: String, fileId: String): DriveIndexEntity?
 
