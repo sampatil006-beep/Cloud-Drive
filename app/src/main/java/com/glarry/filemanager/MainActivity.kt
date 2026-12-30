@@ -484,7 +484,8 @@ fun MainAppScreen() {
                                 currentRoute = NavRoute.Files.route
                             },
                             onOpenFile = { openPath(it) },
-                            onOpenImages = { items, i -> openMedia(items, i) }
+                            onOpenImages = { items, i -> openMedia(items, i) },
+                            onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS }
                         )
 
                         NavRoute.Gallery.route -> GalleryScreen(

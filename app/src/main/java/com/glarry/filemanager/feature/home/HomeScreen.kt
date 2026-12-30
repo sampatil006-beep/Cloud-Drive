@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -92,7 +93,8 @@ fun HomeScreen(
     onNavigateProjects: () -> Unit,
     onNavigateDownloads: () -> Unit,
     onOpenFile: (String) -> Unit,
-    onOpenImages: (List<StorageItem>, Int) -> Unit
+    onOpenImages: (List<StorageItem>, Int) -> Unit,
+    onOpenPowerTools: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.loadData() }
@@ -124,18 +126,36 @@ fun HomeScreen(
                         )
                     }
 
-                    IconButton(
-                        onClick = onNavigateFiles,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(SurfaceVariant)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search",
-                            tint = TextPrimary
-                        )
+                        IconButton(
+                            onClick = onOpenPowerTools,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(AccentBlueSoft)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Build,
+                                contentDescription = "Power Tools",
+                                tint = AccentBlue
+                            )
+                        }
+                        IconButton(
+                            onClick = onNavigateFiles,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(SurfaceVariant)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search",
+                                tint = TextPrimary
+                            )
+                        }
                     }
                 }
             }
