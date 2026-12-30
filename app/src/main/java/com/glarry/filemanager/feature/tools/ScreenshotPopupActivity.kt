@@ -167,7 +167,7 @@ class ScreenshotPopupActivity : ComponentActivity() {
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "Mark",
+                                        "Snap",
                                         fontSize = 24.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = textDark,

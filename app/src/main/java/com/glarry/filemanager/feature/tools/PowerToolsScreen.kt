@@ -62,7 +62,7 @@ import java.io.File
 private enum class ToolsTab(val label: String) {
     FILES("File Tools"),
     DRIVE("Drive Tools"),
-    MARK("Mark Screenshots")
+    MARK("Snap")
 }
 
 @Composable
@@ -228,7 +228,7 @@ fun PowerToolsScreen(
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                         Column(Modifier.weight(1f)) {
                             Text("Power Tools", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("Files • Drive • Mark Screenshots", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text("Files • Drive • Snap", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         }
                         if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentBlue, strokeWidth = 2.dp)
                     }
@@ -571,9 +571,9 @@ fun PowerToolsScreen(
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text("Mark-Style Instant Screenshot Popup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("Instant Snap Popup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            "Real-time watcher opens the full Mark card (OCR, QR, PDF, Pin, Note, Collection, Vault).",
+                                            "Real-time watcher opens the full Snap card (OCR, QR, PDF, Pin, Note, Collection, Vault).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )

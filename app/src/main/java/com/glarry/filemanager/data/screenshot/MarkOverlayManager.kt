@@ -230,7 +230,7 @@ object MarkOverlayManager {
         }
         titleRow.addView(
             TextView(ctx).apply {
-                text = "Mark"
+                text = "Snap"
                 textSize = 24f
                 setTextColor(textDark)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)

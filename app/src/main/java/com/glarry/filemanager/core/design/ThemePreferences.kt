@@ -11,8 +11,8 @@ enum class ThemeMode(val label: String) {
     LIGHT("Light"),
     DARK("Dark"),
     AMOLED("AMOLED black"),
-    MARK_LIGHT("Mark Warm (Light)"),
-    MARK_DARK("Mark Espresso (Dark)")
+    MARK_LIGHT("Warm Sand (Light)"),
+    MARK_DARK("Espresso (Dark)")
 }
 
 /**

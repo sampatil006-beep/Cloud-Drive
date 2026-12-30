@@ -980,7 +980,7 @@ private fun AccountMenu(
                 onClick = { menuOpen = false; onOpenFreeUpSpace() }
             )
             DropdownMenuItem(
-                text = { Text("Power Tools & Mark") },
+                text = { Text("Power Tools & Snap") },
                 leadingIcon = { Icon(Icons.Rounded.Build, null) },
                 onClick = { menuOpen = false; onOpenPowerTools() }
             )

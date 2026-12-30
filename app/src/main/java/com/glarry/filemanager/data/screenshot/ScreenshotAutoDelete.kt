@@ -203,7 +203,7 @@ object ScreenshotAutoDeleteManager {
         ) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Screenshot Auto-Delete (Mark)", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CHANNEL_ID, "Snap — Screenshot Auto-Delete", NotificationManager.IMPORTANCE_HIGH)
         )
         fun action(act: String, mins: Int, reqCode: Int): PendingIntent {
             val i = Intent(context, ScreenshotActionReceiver::class.java).apply {
@@ -221,7 +221,7 @@ object ScreenshotAutoDeleteManager {
         val notifId = 4491 // Single replaceable notification id (never spams multiple cards!)
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_delete)
-            .setContentTitle("Mark: Delete screenshot?")
+            .setContentTitle("Snap: Delete screenshot?")
             .setContentText(file.name)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

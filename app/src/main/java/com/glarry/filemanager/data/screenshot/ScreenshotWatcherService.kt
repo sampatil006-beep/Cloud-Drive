@@ -118,7 +118,7 @@ class ScreenshotWatcherService : Service() {
     private fun buildWatcherNotification(): Notification {
         return NotificationCompat.Builder(this, WATCHER_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("Mark Screenshot Watcher")
+            .setContentTitle("Snap Screenshot Watcher")
             .setContentText("Ready to auto-clean new screenshots")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)

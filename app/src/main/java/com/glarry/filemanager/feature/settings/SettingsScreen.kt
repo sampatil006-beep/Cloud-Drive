@@ -321,7 +321,7 @@ fun SettingsScreen(
                     )
                     ToolRow(
                         icon = Icons.Rounded.Build,
-                        title = "Power Tools & Mark Screenshots",
+                        title = "Power Tools & Snap",
                         subtitle = "Analyzer, Batch Rename, Drive Audit, Link Saver, Junk, Shredder & more",
                         onClick = onOpenPowerTools
                     )
