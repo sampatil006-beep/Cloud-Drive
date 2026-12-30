@@ -1,5 +1,9 @@
 package com.glarry.filemanager.data.screenshot
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -7,7 +11,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -20,9 +23,14 @@ import android.provider.Settings
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -31,31 +39,38 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import com.glarry.filemanager.R
 import com.glarry.filemanager.core.common.FileActions
 import com.glarry.filemanager.core.security.FastVault
 import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Full Mark-style floating overlay popup rendered directly via WindowManager TYPE_APPLICATION_OVERLAY.
- * Includes: Edit, Custom Reminder Bell, Shredder graphic, 45m/2h/3d/Keep, Share & delete,
- * Share, Collection, Pin, Copy text (OCR), Hide (Vault), Note, Scan QR, and PDF export.
+ * Polished Snap floating overlay popup rendered via WindowManager TYPE_APPLICATION_OVERLAY.
+ * Features crisp Material vector icons, animated shredder graphic, spring/overshoot entrance,
+ * staggered button pop-in, press-bounce feedback, smooth exit animation, and full actions:
+ * Edit, Custom Timer Bell, 45m/2h/3d/Keep, Share & delete, Share, Collection, Pin,
+ * Copy text (OCR), Hide (Vault), Note, Scan QR, and PDF export.
  */
 object MarkOverlayManager {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private var activeOverlay: View? = null
+    private var activeCard: View? = null
+    private var activeShredder: AnimatedShredderView? = null
     private var windowManager: WindowManager? = null
+    private var isDismissing = false
 
     fun show(context: Context, file: File): Boolean {
         val app = context.applicationContext
         if (!Settings.canDrawOverlays(app)) return false
         ScreenshotMetadataStore.ensureLoaded(app)
         mainHandler.post {
-            dismiss()
+            removeImmediate()
+            isDismissing = false
             val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             windowManager = wm
-            val root = buildOverlayView(app, file)
+            val (root, card, shredder, animatedActions) = buildOverlayView(app, file)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -71,12 +86,54 @@ object MarkOverlayManager {
             runCatching {
                 wm.addView(root, params)
                 activeOverlay = root
+                activeCard = card
+                activeShredder = shredder
+
+                // 1. Backdrop gentle fade-in
                 root.alpha = 0f
-                root.scaleX = 0.94f
-                root.scaleY = 0.94f
-                root.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200).start()
+                root.animate()
+                    .alpha(1f)
+                    .setDuration(200)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+
+                // 2. Card spring-overshoot slide-up entrance
+                val liftPx = TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_DIP, 34f, app.resources.displayMetrics
+                )
+                card.alpha = 0f
+                card.scaleX = 0.88f
+                card.scaleY = 0.88f
+                card.translationY = liftPx
+                card.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setDuration(320)
+                    .setInterpolator(OvershootInterpolator(1.05f))
+                    .start()
+
+                // 3. Staggered pop-in on every action button for a refined, tactile feel
+                animatedActions.forEachIndexed { idx, v ->
+                    v.alpha = 0f
+                    v.scaleX = 0.72f
+                    v.scaleY = 0.72f
+                    v.translationY = liftPx * 0.25f
+                    v.animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .translationY(0f)
+                        .setStartDelay(95L + idx * 24L)
+                        .setDuration(240)
+                        .setInterpolator(OvershootInterpolator(1.15f))
+                        .start()
+                }
             }.onFailure { err ->
                 activeOverlay = null
+                activeCard = null
+                activeShredder = null
                 Toast.makeText(app, "Popup error: ${err.message}", Toast.LENGTH_LONG).show()
             }
         }
@@ -84,13 +141,69 @@ object MarkOverlayManager {
     }
 
     fun dismiss() {
+        val root = activeOverlay ?: return
+        if (isDismissing) return
+        isDismissing = true
+        activeShredder?.stopAnimation()
+        val card = activeCard
+        if (card != null) {
+            card.animate()
+                .alpha(0f)
+                .scaleX(0.92f)
+                .scaleY(0.92f)
+                .translationY(28f)
+                .setDuration(165)
+                .setInterpolator(AccelerateInterpolator())
+                .start()
+        }
+        root.animate()
+            .alpha(0f)
+            .setDuration(175)
+            .setListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    removeImmediate()
+                    isDismissing = false
+                }
+            })
+            .start()
+    }
+
+    private fun removeImmediate() {
+        activeShredder?.stopAnimation()
+        activeShredder = null
+        activeCard = null
         val view = activeOverlay ?: return
         activeOverlay = null
         runCatching { windowManager?.removeViewImmediate(view) }
     }
 
-    private fun buildOverlayView(ctx: Context, initialFile: File): View {
+    private data class OverlayBundle(
+        val root: View,
+        val card: View,
+        val shredder: AnimatedShredderView,
+        val animatedActions: List<View>
+    )
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachBounce(view: View) {
+        view.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(85)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(180)
+                        .setInterpolator(OvershootInterpolator(1.6f)).start()
+                }
+            }
+            false // Preserve click & ripple handling!
+        }
+    }
+
+    private fun buildOverlayView(ctx: Context, initialFile: File): OverlayBundle {
         var currentFile = initialFile
+        val animatedActions = mutableListOf<View>()
 
         fun dp(v: Int) = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics
@@ -101,8 +214,14 @@ object MarkOverlayManager {
             cornerRadius = dp(radiusDp).toFloat()
         }
 
-        fun ripple(color: Int, radiusDp: Int, rippleColor: Int = Color.parseColor("#22000000")): RippleDrawable =
+        fun ripple(color: Int, radiusDp: Int, rippleColor: Int = Color.parseColor("#1A5A4540")): RippleDrawable =
             RippleDrawable(ColorStateList.valueOf(rippleColor), rounded(color, radiusDp), rounded(color, radiusDp))
+
+        fun vectorIcon(resId: Int, tint: Int): ImageView = ImageView(ctx).apply {
+            setImageResource(resId)
+            setColorFilter(tint)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
 
         val cardBg = Color.parseColor("#FAF4F2")
         val blushPill = Color.parseColor("#F6E0DB")
@@ -126,20 +245,20 @@ object MarkOverlayManager {
         }.apply {
             isFocusableInTouchMode = true
             requestFocus()
-            setBackgroundColor(Color.parseColor("#33000000"))
+            setBackgroundColor(Color.parseColor("#2A000000"))
             setOnClickListener { dismiss() }
         }
 
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(cardBg, 30)
-            elevation = dp(18).toFloat()
+            elevation = dp(20).toFloat()
             setPadding(dp(18), dp(18), dp(18), dp(16))
             isClickable = true
             isFocusable = true
         }
 
-        // Dynamic inline panel for Note / Collection / Reminder / OCR / QR / PDF output
+        // Dynamic inline panel with smooth expand/fade animation
         val inlinePanel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(softTile, 18)
@@ -151,13 +270,30 @@ object MarkOverlayManager {
             inlinePanel.removeAllViews()
             builder(inlinePanel)
             inlinePanel.visibility = View.VISIBLE
+            inlinePanel.alpha = 0f
+            inlinePanel.translationY = -dp(6).toFloat()
+            inlinePanel.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(200)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
         }
 
         fun hideInline() {
             val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.hideSoftInputFromWindow(inlinePanel.windowToken, 0)
-            inlinePanel.visibility = View.GONE
-            inlinePanel.removeAllViews()
+            inlinePanel.animate()
+                .alpha(0f)
+                .translationY(-dp(4).toFloat())
+                .setDuration(140)
+                .setListener(object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        inlinePanel.visibility = View.GONE
+                        inlinePanel.removeAllViews()
+                    }
+                })
+                .start()
         }
 
         fun makeSmallChip(label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView =
@@ -169,9 +305,10 @@ object MarkOverlayManager {
                 background = ripple(bg, 16)
                 setPadding(dp(12), dp(7), dp(12), dp(7))
                 setOnClickListener { onClick() }
+                attachBounce(this)
             }
 
-        // ---- Top Row: Screenshot Preview (with Edit button) + Title + Bell + Shredder + 2x2 Pills ----
+        // ---- Top Row: Screenshot Preview (with Edit) + Title + Bell + Animated Shredder + 2x2 Pills ----
         val topRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -180,43 +317,52 @@ object MarkOverlayManager {
         val thumbFrame = FrameLayout(ctx).apply {
             background = rounded(Color.parseColor("#2B2523"), 22)
             clipToOutline = true
+            elevation = dp(4).toFloat()
             setOnClickListener {
                 dismiss()
                 runCatching { FileActions.open(ctx, currentFile) }
             }
+            attachBounce(this)
         }
         val thumbView = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
+            alpha = 0f
         }
         thumbFrame.addView(thumbView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Edit pencil badge in top-right of thumbnail
         val editBtn = FrameLayout(ctx).apply {
-            background = ripple(Color.parseColor("#CC5A4540"), 16)
+            background = ripple(Color.parseColor("#CC5A4540"), 16, Color.parseColor("#44FFFFFF"))
+            elevation = dp(3).toFloat()
             setOnClickListener {
                 dismiss()
                 runCatching { FileActions.editImage(ctx, currentFile) }
             }
+            attachBounce(this)
         }
         editBtn.addView(
-            MarkGlyphView(ctx, MarkGlyph.EDIT, Color.WHITE),
+            vectorIcon(R.drawable.ic_snap_edit, Color.WHITE),
             FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
         )
         thumbFrame.addView(
             editBtn,
-            FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply {
+            FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(8); marginEnd = dp(8)
             }
         )
 
-        topRow.addView(thumbFrame, LinearLayout.LayoutParams(dp(116), dp(224)))
+        topRow.addView(thumbFrame, LinearLayout.LayoutParams(dp(116), dp(228)))
 
         io.execute {
             val bmp = runCatching {
                 val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
                 BitmapFactory.decodeFile(currentFile.absolutePath, opts)
             }.getOrNull()
-            if (bmp != null) mainHandler.post { thumbView.setImageBitmap(bmp) }
+            if (bmp != null) {
+                mainHandler.post {
+                    thumbView.setImageBitmap(bmp)
+                    thumbView.animate().alpha(1f).setDuration(220).start()
+                }
+            }
         }
 
         val rightCol = LinearLayout(ctx).apply {
@@ -231,9 +377,10 @@ object MarkOverlayManager {
         titleRow.addView(
             TextView(ctx).apply {
                 text = "Snap"
-                textSize = 24f
+                textSize = 25f
                 setTextColor(textDark)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                letterSpacing = -0.02f
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
@@ -277,12 +424,13 @@ object MarkOverlayManager {
                     panel.addView(scroll)
                 }
             }
+            attachBounce(this)
         }
         bellBtn.addView(
-            MarkGlyphView(ctx, MarkGlyph.BELL, Color.parseColor("#8A3A52")),
-            FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER)
+            vectorIcon(R.drawable.ic_snap_bell, Color.parseColor("#8A3A52")),
+            FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
         )
-        titleRow.addView(bellBtn, LinearLayout.LayoutParams(dp(36), dp(36)))
+        titleRow.addView(bellBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
         rightCol.addView(titleRow)
 
         rightCol.addView(TextView(ctx).apply {
@@ -292,10 +440,11 @@ object MarkOverlayManager {
             setPadding(0, dp(2), 0, dp(6))
         })
 
-        // Shredder mini graphic
+        // Animated shredder graphic
+        val shredderView = AnimatedShredderView(ctx)
         rightCol.addView(
-            ShredderGraphicView(ctx),
-            LinearLayout.LayoutParams(dp(84), dp(46)).apply {
+            shredderView,
+            LinearLayout.LayoutParams(dp(86), dp(48)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = dp(8)
             }
@@ -310,69 +459,64 @@ object MarkOverlayManager {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 background = ripple(bg, 22)
                 setOnClickListener { onClick() }
+                attachBounce(this)
             }
 
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(
-            makePill("45 mins", blushPill, textDark) {
-                ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 45)
-                Toast.makeText(ctx, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
-                dismiss()
-            },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) }
-        )
-        row1.addView(
-            makePill("2 hours", blushPill, textDark) {
-                ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 120)
-                Toast.makeText(ctx, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
-                dismiss()
-            },
-            LinearLayout.LayoutParams(0, dp(42), 1f)
-        )
+        val p45 = makePill("45 mins", blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 45)
+            Toast.makeText(ctx, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
+            dismiss()
+        }
+        val p2h = makePill("2 hours", blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 120)
+            Toast.makeText(ctx, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
+            dismiss()
+        }
+        row1.addView(p45, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
+        row1.addView(p2h, LinearLayout.LayoutParams(0, dp(42), 1f))
         rightCol.addView(row1, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         })
 
         val row2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(
-            makePill("3 days", blushPill, textDark) {
-                ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 4320)
-                Toast.makeText(ctx, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
-                dismiss()
-            },
-            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) }
-        )
-        row2.addView(
-            makePill("Keep", cocoaPrimary, Color.WHITE) {
-                ScreenshotAutoDeleteManager.keep(ctx, currentFile.absolutePath)
-                Toast.makeText(ctx, "Screenshot kept", Toast.LENGTH_SHORT).show()
-                dismiss()
-            },
-            LinearLayout.LayoutParams(0, dp(42), 1f)
-        )
+        val p3d = makePill("3 days", blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 4320)
+            Toast.makeText(ctx, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
+            dismiss()
+        }
+        val pKeep = makePill("Keep", cocoaPrimary, Color.WHITE) {
+            ScreenshotAutoDeleteManager.keep(ctx, currentFile.absolutePath)
+            Toast.makeText(ctx, "Screenshot kept", Toast.LENGTH_SHORT).show()
+            dismiss()
+        }
+        row2.addView(p3d, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
+        row2.addView(pKeep, LinearLayout.LayoutParams(0, dp(42), 1f))
         rightCol.addView(row2)
 
         topRow.addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(topRow)
 
-        // Helper for circle icon+label actions
+        // Crisp Material-vector circle action helper
         fun makeCircleAction(
-            glyph: MarkGlyph,
+            iconRes: Int,
             label: String,
             bg: Int = circleBg,
             tint: Int = textDark,
             onClick: () -> Unit
-        ): Pair<LinearLayout, Triple<FrameLayout, MarkGlyphView, TextView>> {
+        ): Pair<LinearLayout, Triple<FrameLayout, ImageView, TextView>> {
             val col = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setOnClickListener { onClick() }
+                attachBounce(this)
             }
             val circle = FrameLayout(ctx).apply {
                 background = ripple(bg, 23)
+                elevation = dp(1).toFloat()
             }
-            val icon = MarkGlyphView(ctx, glyph, tint)
-            circle.addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            val icon = vectorIcon(iconRes, tint)
+            circle.addView(icon, FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER))
             col.addView(circle, LinearLayout.LayoutParams(dp(46), dp(46)))
             val tv = TextView(ctx).apply {
                 text = label
@@ -380,9 +524,10 @@ object MarkOverlayManager {
                 setTextColor(textDark)
                 gravity = Gravity.CENTER
                 maxLines = 1
-                setPadding(0, dp(4), 0, 0)
+                setPadding(0, dp(5), 0, 0)
             }
             col.addView(tv)
+            animatedActions.add(col)
             return col to Triple(circle, icon, tv)
         }
 
@@ -397,6 +542,7 @@ object MarkOverlayManager {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ripple(circleBg, 20)
+            elevation = dp(1).toFloat()
             setPadding(dp(12), dp(14), dp(12), dp(14))
             setOnClickListener {
                 ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 60)
@@ -404,10 +550,11 @@ object MarkOverlayManager {
                 runCatching { FileActions.share(ctx, listOf(currentFile)) }
                 Toast.makeText(ctx, "Shared — deletes in 1 hour", Toast.LENGTH_SHORT).show()
             }
+            attachBounce(this)
         }
         shareDeleteTile.addView(
-            MarkGlyphView(ctx, MarkGlyph.AUTO_DELETE, textDark),
-            LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(8) }
+            vectorIcon(R.drawable.ic_snap_auto_delete, textDark),
+            LinearLayout.LayoutParams(dp(21), dp(21)).apply { marginEnd = dp(9) }
         )
         val sdTextCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         sdTextCol.addView(TextView(ctx).apply {
@@ -424,15 +571,16 @@ object MarkOverlayManager {
             maxLines = 1
         })
         shareDeleteTile.addView(sdTextCol)
+        animatedActions.add(shareDeleteTile)
         midRow.addView(shareDeleteTile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f).apply { marginEnd = dp(6) })
 
-        val (shareCol, _) = makeCircleAction(MarkGlyph.SHARE, "Share") {
+        val (shareCol, _) = makeCircleAction(R.drawable.ic_snap_share, "Share") {
             dismiss()
             runCatching { FileActions.share(ctx, listOf(currentFile)) }
         }
         midRow.addView(shareCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.72f))
 
-        val (collectionCol, _) = makeCircleAction(MarkGlyph.COLLECTION, "Collection") {
+        val (collectionCol, _) = makeCircleAction(R.drawable.ic_snap_collection, "Collection") {
             showInline { panel ->
                 panel.addView(TextView(ctx).apply {
                     text = "Move to collection"
@@ -472,16 +620,16 @@ object MarkOverlayManager {
         midRow.addView(collectionCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f))
 
         var isPinned = ScreenshotMetadataStore.isPinned(ctx, currentFile.absolutePath)
-        lateinit var pinTriple: Triple<FrameLayout, MarkGlyphView, TextView>
+        lateinit var pinTriple: Triple<FrameLayout, ImageView, TextView>
         val (pinCol, pt) = makeCircleAction(
-            MarkGlyph.PIN,
+            R.drawable.ic_snap_pin,
             if (isPinned) "Pinned" else "Pin",
             bg = if (isPinned) cocoaPrimary else circleBg,
             tint = if (isPinned) Color.WHITE else textDark
         ) {
             isPinned = ScreenshotMetadataStore.togglePin(ctx, currentFile.absolutePath)
             pinTriple.first.background = ripple(if (isPinned) cocoaPrimary else circleBg, 23)
-            pinTriple.second.setTint(if (isPinned) Color.WHITE else textDark)
+            pinTriple.second.setColorFilter(if (isPinned) Color.WHITE else textDark)
             pinTriple.third.text = if (isPinned) "Pinned" else "Pin"
             Toast.makeText(ctx, if (isPinned) "Pinned (won't auto-delete)" else "Unpinned", Toast.LENGTH_SHORT).show()
         }
@@ -497,7 +645,7 @@ object MarkOverlayManager {
             setPadding(0, dp(14), 0, 0)
         }
 
-        val (ocrCol, _) = makeCircleAction(MarkGlyph.COPY_TEXT, "Copy text") {
+        val (ocrCol, _) = makeCircleAction(R.drawable.ic_snap_copy_text, "Copy text") {
             Toast.makeText(ctx, "Reading text…", Toast.LENGTH_SHORT).show()
             ScreenshotTools.extractTextOcr(currentFile) { res ->
                 mainHandler.post {
@@ -529,7 +677,7 @@ object MarkOverlayManager {
         }
         toolRow.addView(ocrCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val (hideCol, _) = makeCircleAction(MarkGlyph.LOCK, "Hide") {
+        val (hideCol, _) = makeCircleAction(R.drawable.ic_snap_lock, "Hide") {
             io.execute {
                 val res = FastVault.moveToVault(ctx, currentFile)
                 mainHandler.post {
@@ -540,7 +688,7 @@ object MarkOverlayManager {
         }
         toolRow.addView(hideCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val (noteCol, _) = makeCircleAction(MarkGlyph.NOTE, "Note") {
+        val (noteCol, _) = makeCircleAction(R.drawable.ic_snap_note, "Note") {
             val existing = ScreenshotMetadataStore.getNote(ctx, currentFile.absolutePath)
             showInline { panel ->
                 panel.addView(TextView(ctx).apply {
@@ -581,7 +729,7 @@ object MarkOverlayManager {
         }
         toolRow.addView(noteCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val (qrCol, _) = makeCircleAction(MarkGlyph.QR, "Scan QR") {
+        val (qrCol, _) = makeCircleAction(R.drawable.ic_snap_qr, "Scan QR") {
             io.execute {
                 val res = ScreenshotTools.scanQrCode(currentFile)
                 mainHandler.post {
@@ -630,7 +778,7 @@ object MarkOverlayManager {
         }
         toolRow.addView(qrCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val (pdfCol, _) = makeCircleAction(MarkGlyph.PDF, "PDF") {
+        val (pdfCol, _) = makeCircleAction(R.drawable.ic_snap_pdf, "PDF") {
             io.execute {
                 val res = ScreenshotTools.exportToPdf(ctx, currentFile)
                 mainHandler.post {
@@ -687,163 +835,73 @@ object MarkOverlayManager {
             marginEnd = dp(16)
         }
         backdrop.addView(card, cardParams)
-        return backdrop
+        return OverlayBundle(backdrop, card, shredderView, animatedActions)
     }
 }
 
-private enum class MarkGlyph {
-    EDIT, BELL, AUTO_DELETE, SHARE, COLLECTION, PIN, COPY_TEXT, LOCK, NOTE, QR, PDF
-}
-
-private class MarkGlyphView(
-    context: Context,
-    private val glyph: MarkGlyph,
-    private var tintColor: Int
-) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tintColor
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tintColor
-        style = Paint.Style.FILL
-    }
-
-    fun setTint(color: Int) {
-        tintColor = color
-        paint.color = color
-        fillPaint.color = color
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        val sw = (minOf(w, h) * 0.095f).coerceAtLeast(2.2f)
-        paint.strokeWidth = sw
-        when (glyph) {
-            MarkGlyph.EDIT -> {
-                val p = Path().apply {
-                    moveTo(w * 0.22f, h * 0.78f)
-                    lineTo(w * 0.30f, h * 0.56f)
-                    lineTo(w * 0.68f, h * 0.18f)
-                    lineTo(w * 0.82f, h * 0.32f)
-                    lineTo(w * 0.44f, h * 0.70f)
-                    close()
-                }
-                canvas.drawPath(p, paint)
-            }
-            MarkGlyph.BELL -> {
-                val p = Path().apply {
-                    moveTo(w * 0.25f, h * 0.72f)
-                    lineTo(w * 0.75f, h * 0.72f)
-                    lineTo(w * 0.68f, h * 0.42f)
-                    cubicTo(w * 0.68f, h * 0.20f, w * 0.32f, h * 0.20f, w * 0.32f, h * 0.42f)
-                    close()
-                }
-                canvas.drawPath(p, paint)
-                canvas.drawCircle(w * 0.5f, h * 0.80f, sw * 0.65f, fillPaint)
-                canvas.drawLine(w * 0.78f, h * 0.14f, w * 0.78f, h * 0.34f, paint)
-                canvas.drawLine(w * 0.68f, h * 0.24f, w * 0.88f, h * 0.24f, paint)
-            }
-            MarkGlyph.AUTO_DELETE -> {
-                canvas.drawLine(w * 0.18f, h * 0.26f, w * 0.72f, h * 0.26f, paint)
-                canvas.drawRoundRect(RectF(w * 0.25f, h * 0.26f, w * 0.65f, h * 0.82f), 4f, 4f, paint)
-                canvas.drawCircle(w * 0.72f, h * 0.70f, w * 0.18f, Paint(paint).apply { style = Paint.Style.FILL; color = Color.WHITE })
-                canvas.drawCircle(w * 0.72f, h * 0.70f, w * 0.16f, paint)
-                canvas.drawLine(w * 0.72f, h * 0.62f, w * 0.72f, h * 0.71f, paint)
-                canvas.drawLine(w * 0.72f, h * 0.71f, w * 0.79f, h * 0.74f, paint)
-            }
-            MarkGlyph.SHARE -> {
-                canvas.drawLine(w * 0.30f, h * 0.50f, w * 0.70f, h * 0.24f, paint)
-                canvas.drawLine(w * 0.30f, h * 0.50f, w * 0.70f, h * 0.76f, paint)
-                canvas.drawCircle(w * 0.26f, h * 0.50f, w * 0.10f, fillPaint)
-                canvas.drawCircle(w * 0.74f, h * 0.22f, w * 0.10f, fillPaint)
-                canvas.drawCircle(w * 0.74f, h * 0.78f, w * 0.10f, fillPaint)
-            }
-            MarkGlyph.COLLECTION -> {
-                val p = Path().apply {
-                    moveTo(w * 0.26f, h * 0.20f)
-                    lineTo(w * 0.64f, h * 0.20f)
-                    lineTo(w * 0.64f, h * 0.82f)
-                    lineTo(w * 0.45f, h * 0.68f)
-                    lineTo(w * 0.26f, h * 0.82f)
-                    close()
-                }
-                canvas.drawPath(p, paint)
-                canvas.drawLine(w * 0.76f, h * 0.18f, w * 0.76f, h * 0.40f, paint)
-                canvas.drawLine(w * 0.65f, h * 0.29f, w * 0.87f, h * 0.29f, paint)
-            }
-            MarkGlyph.PIN -> {
-                canvas.drawLine(w * 0.34f, h * 0.22f, w * 0.66f, h * 0.22f, paint)
-                canvas.drawLine(w * 0.39f, h * 0.22f, w * 0.35f, h * 0.52f, paint)
-                canvas.drawLine(w * 0.61f, h * 0.22f, w * 0.65f, h * 0.52f, paint)
-                canvas.drawLine(w * 0.24f, h * 0.52f, w * 0.76f, h * 0.52f, paint)
-                canvas.drawLine(w * 0.50f, h * 0.52f, w * 0.50f, h * 0.86f, paint)
-            }
-            MarkGlyph.COPY_TEXT -> {
-                canvas.drawRoundRect(RectF(w * 0.18f, h * 0.18f, w * 0.64f, h * 0.70f), 4f, 4f, paint)
-                canvas.drawRoundRect(RectF(w * 0.36f, h * 0.32f, w * 0.82f, h * 0.84f), 4f, 4f, paint)
-            }
-            MarkGlyph.LOCK -> {
-                canvas.drawArc(RectF(w * 0.30f, h * 0.14f, w * 0.70f, h * 0.54f), 180f, 180f, false, paint)
-                canvas.drawRoundRect(RectF(w * 0.22f, h * 0.42f, w * 0.78f, h * 0.84f), 5f, 5f, paint)
-                canvas.drawCircle(w * 0.50f, h * 0.62f, w * 0.06f, fillPaint)
-            }
-            MarkGlyph.NOTE -> {
-                canvas.drawLine(w * 0.18f, h * 0.28f, w * 0.74f, h * 0.28f, paint)
-                canvas.drawLine(w * 0.18f, h * 0.48f, w * 0.58f, h * 0.48f, paint)
-                canvas.drawLine(w * 0.18f, h * 0.68f, w * 0.44f, h * 0.68f, paint)
-                canvas.drawLine(w * 0.56f, h * 0.76f, w * 0.82f, h * 0.50f, paint)
-            }
-            MarkGlyph.QR -> {
-                canvas.drawRect(RectF(w * 0.16f, h * 0.16f, w * 0.44f, h * 0.44f), paint)
-                canvas.drawRect(RectF(w * 0.56f, h * 0.16f, w * 0.84f, h * 0.44f), paint)
-                canvas.drawRect(RectF(w * 0.16f, h * 0.56f, w * 0.44f, h * 0.84f), paint)
-                canvas.drawRect(RectF(w * 0.58f, h * 0.58f, w * 0.70f, h * 0.70f), fillPaint)
-                canvas.drawRect(RectF(w * 0.74f, h * 0.74f, w * 0.84f, h * 0.84f), fillPaint)
-                canvas.drawRect(RectF(w * 0.58f, h * 0.74f, w * 0.68f, h * 0.84f), fillPaint)
-            }
-            MarkGlyph.PDF -> {
-                canvas.drawRoundRect(RectF(w * 0.20f, h * 0.14f, w * 0.80f, h * 0.86f), 5f, 5f, paint)
-                val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = tintColor
-                    textSize = h * 0.25f
-                    textAlign = Paint.Align.CENTER
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                }
-                canvas.drawText("PDF", w * 0.5f, h * 0.60f, tp)
-            }
-        }
-    }
-}
-
-private class ShredderGraphicView(context: Context) : View(context) {
+/**
+ * Smoothly animated shredder graphic: feeds the top paper sheet gently into the slot
+ * while shredded paper strips glide downward in a calm infinite loop.
+ */
+private class AnimatedShredderView(context: Context) : View(context) {
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6D828E") }
     private val slotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475761") }
-    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DFE6E9") }
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E3E9EC") }
     private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B5E2C3") }
+
+    private var phase = 0f
+    private val animator: ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1600L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            phase = it.animatedValue as Float
+            invalidate()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!animator.isStarted) animator.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    fun stopAnimation() {
+        animator.cancel()
+    }
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        // Paper going in top
-        canvas.drawRoundRect(RectF(w * 0.24f, h * 0.04f, w * 0.76f, h * 0.34f), 4f, 4f, paperPaint)
-        // Shredded strips coming out bottom
+
+        // Smooth vertical paper feed
+        val feedOffset = phase * (h * 0.14f)
+        canvas.drawRoundRect(RectF(w * 0.24f, h * 0.02f + feedOffset, w * 0.76f, h * 0.36f + feedOffset), 5f, 5f, paperPaint)
+
+        // Shredded strips gently emerging downward with alternating rhythm
         for (i in 0 until 6) {
-            val sx = w * (0.24f + i * 0.088f)
-            val len = if (i % 2 == 0) h * 0.96f else h * 0.84f
-            canvas.drawRoundRect(RectF(sx, h * 0.64f, sx + w * 0.055f, len), 3f, 3f, paperPaint)
+            val sx = w * (0.245f + i * 0.088f)
+            val stripPhase = ((phase + i * 0.13f) % 1f)
+            val endY = h * (0.76f + stripPhase * 0.20f)
+            val fadeAlpha = ((1f - stripPhase * 0.45f) * 255).toInt().coerceIn(90, 255)
+            paperPaint.alpha = fadeAlpha
+            canvas.drawRoundRect(RectF(sx, h * 0.62f, sx + w * 0.056f, endY), 3f, 3f, paperPaint)
         }
+        paperPaint.alpha = 255
+
         // Shredder body
-        canvas.drawRoundRect(RectF(w * 0.08f, h * 0.28f, w * 0.92f, h * 0.70f), 10f, 10f, bodyPaint)
+        canvas.drawRoundRect(RectF(w * 0.08f, h * 0.28f, w * 0.92f, h * 0.69f), 10f, 10f, bodyPaint)
         // Dark slot
-        canvas.drawRoundRect(RectF(w * 0.20f, h * 0.54f, w * 0.80f, h * 0.63f), 5f, 5f, slotPaint)
-        // Status dots
-        canvas.drawCircle(w * 0.72f, h * 0.41f, h * 0.045f, ledPaint)
-        canvas.drawCircle(w * 0.79f, h * 0.41f, h * 0.045f, ledPaint)
-        canvas.drawCircle(w * 0.86f, h * 0.41f, h * 0.045f, ledPaint)
+        canvas.drawRoundRect(RectF(w * 0.19f, h * 0.54f, w * 0.81f, h * 0.62f), 5f, 5f, slotPaint)
+        // Soft pulsing LEDs
+        val pulse = 0.6f + 0.4f * kotlin.math.sin(phase * 2f * Math.PI).toFloat()
+        ledPaint.alpha = (pulse * 255).toInt().coerceIn(130, 255)
+        canvas.drawCircle(w * 0.72f, h * 0.41f, h * 0.044f, ledPaint)
+        canvas.drawCircle(w * 0.79f, h * 0.41f, h * 0.044f, ledPaint)
+        canvas.drawCircle(w * 0.86f, h * 0.41f, h * 0.044f, ledPaint)
     }
 }

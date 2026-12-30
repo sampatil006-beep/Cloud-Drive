@@ -68,6 +68,8 @@ object ScreenshotAutoDeleteManager {
         if (_enabled.value) {
             schedule(context)
             ScreenshotWatcherService.start(context)
+        } else {
+            ScreenshotWatcherService.stop(context)
         }
     }
 
