@@ -1,0 +1,293 @@
+package com.glarry.filemanager.data.screenshot
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
+import android.media.MediaScannerConnection
+import android.os.Environment
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Persistent metadata store for Mark-style screenshot actions:
+ * Pinned screenshots, attached notes, and user-created collections.
+ */
+object ScreenshotMetadataStore {
+    private const val PREFS = "screenshot_metadata_prefs"
+    private const val KEY_PINNED = "pinned_paths"
+    private const val KEY_NOTES = "notes_json"
+    private const val KEY_COLLECTIONS = "collections_json"
+
+    private val defaultCollections = listOf("Receipts", "Chats", "Work", "IDs", "Memes")
+
+    private val _pinned = MutableStateFlow<Set<String>>(emptySet())
+    val pinned: StateFlow<Set<String>> = _pinned.asStateFlow()
+
+    private val _notes = MutableStateFlow<Map<String, String>>(emptyMap())
+    val notes: StateFlow<Map<String, String>> = _notes.asStateFlow()
+
+    private val _collections = MutableStateFlow(defaultCollections)
+    val collections: StateFlow<List<String>> = _collections.asStateFlow()
+
+    private var loaded = false
+
+    fun ensureLoaded(context: Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            _pinned.value = prefs.getStringSet(KEY_PINNED, emptySet())?.toSet().orEmpty()
+            _notes.value = runCatching {
+                val obj = JSONObject(prefs.getString(KEY_NOTES, "{}") ?: "{}")
+                buildMap {
+                    obj.keys().forEach { k ->
+                        val v = obj.optString(k, "")
+                        if (v.isNotBlank()) put(k, v)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+            _collections.value = runCatching {
+                val raw = prefs.getString(KEY_COLLECTIONS, null)
+                if (raw.isNullOrBlank()) defaultCollections
+                else {
+                    val arr = JSONArray(raw)
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val name = arr.optString(i, "").trim()
+                            if (name.isNotEmpty()) add(name)
+                        }
+                    }
+                    if (list.isEmpty()) defaultCollections else list
+                }
+            }.getOrDefault(defaultCollections)
+            loaded = true
+        }
+    }
+
+    fun isPinned(context: Context, path: String): Boolean {
+        ensureLoaded(context)
+        return path in _pinned.value
+    }
+
+    /** Toggles pin state and returns the new pinned status. */
+    fun togglePin(context: Context, path: String): Boolean {
+        ensureLoaded(context)
+        val current = _pinned.value.toMutableSet()
+        val nowPinned = if (path in current) {
+            current.remove(path)
+            false
+        } else {
+            current.add(path)
+            true
+        }
+        _pinned.value = current
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_PINNED, current).apply()
+        if (nowPinned) {
+            ScreenshotAutoDeleteManager.keep(context, path)
+        }
+        return nowPinned
+    }
+
+    fun getNote(context: Context, path: String): String {
+        ensureLoaded(context)
+        return _notes.value[path].orEmpty()
+    }
+
+    fun setNote(context: Context, path: String, note: String) {
+        ensureLoaded(context)
+        val clean = note.trim()
+        val updated = _notes.value.toMutableMap()
+        if (clean.isEmpty()) updated.remove(path) else updated[path] = clean
+        _notes.value = updated
+        val obj = JSONObject()
+        updated.forEach { (k, v) -> obj.put(k, v) }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_NOTES, obj.toString()).apply()
+    }
+
+    fun createCollection(context: Context, rawName: String): String? {
+        ensureLoaded(context)
+        val clean = rawName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "").take(32)
+        if (clean.isEmpty()) return null
+        val updated = (_collections.value + clean).distinctBy { it.lowercase() }
+        _collections.value = updated
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_COLLECTIONS, arr.toString()).apply()
+        return clean
+    }
+
+    fun collectionsRoot(): File {
+        val pic = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+        return File(pic, "Screenshots/Collections")
+    }
+
+    fun moveToCollection(context: Context, file: File, collectionName: String): Result<File> = runCatching {
+        val safeName = createCollection(context, collectionName) ?: error("Invalid collection name")
+        val targetDir = File(collectionsRoot(), safeName).apply { mkdirs() }
+        var dest = File(targetDir, file.name)
+        if (dest.exists()) {
+            val base = file.nameWithoutExtension
+            val ext = file.extension
+            dest = File(targetDir, "${base}_${System.currentTimeMillis()}.$ext")
+        }
+        val moved = file.renameTo(dest)
+        if (!moved) {
+            file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+            if (dest.length() == file.length()) file.delete()
+        }
+        // Carry over pin/note metadata to new path
+        ensureLoaded(context)
+        val oldPath = file.absolutePath
+        val newPath = dest.absolutePath
+        if (oldPath in _pinned.value) {
+            val p = _pinned.value.toMutableSet().apply { remove(oldPath); add(newPath) }
+            _pinned.value = p
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putStringSet(KEY_PINNED, p).apply()
+        }
+        _notes.value[oldPath]?.let { existingNote ->
+            setNote(context, oldPath, "")
+            setNote(context, newPath, existingNote)
+        }
+        ScreenshotAutoDeleteManager.keep(context, oldPath)
+        MediaScannerConnection.scanFile(context, arrayOf(oldPath, newPath), null, null)
+        dest
+    }
+}
+
+/**
+ * Pure utility functions powering Mark-style screenshot actions:
+ * OCR (Copy text), QR/Barcode Scan, and single-page PDF Export.
+ */
+object ScreenshotTools {
+
+    fun copyToClipboard(context: Context, label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    fun decodeForProcessing(file: File, maxDimension: Int = 1800): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDimension || bounds.outHeight / sample > maxDimension) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
+
+    /** Real offline QR & barcode scan using ZXing pure Java decoder. */
+    fun scanQrCode(file: File): Result<String> = runCatching {
+        val bmp = decodeForProcessing(file, 1600) ?: error("Could not read screenshot")
+        try {
+            val w = bmp.width
+            val h = bmp.height
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            val source = RGBLuminanceSource(w, h, pixels)
+            val hints = mapOf(DecodeHintType.TRY_HARDER to true)
+            val reader = MultiFormatReader()
+            val result = runCatching {
+                reader.decode(BinaryBitmap(HybridBinarizer(source)), hints)
+            }.recoverCatching {
+                reader.decode(BinaryBitmap(HybridBinarizer(source.invert())), hints)
+            }.getOrElse {
+                error("No QR code or barcode found")
+            }
+            result.text
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    /** Real on-device OCR using unbundled Play Services ML Kit Text Recognition. */
+    fun extractTextOcr(file: File, onResult: (Result<String>) -> Unit) {
+        val bmp = decodeForProcessing(file, 2000)
+        if (bmp == null) {
+            onResult(Result.failure(IllegalStateException("Could not read screenshot")))
+            return
+        }
+        runCatching {
+            val image = InputImage.fromBitmap(bmp, 0)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    val text = visionText.text.trim()
+                    if (!bmp.isRecycled) bmp.recycle()
+                    if (text.isEmpty()) {
+                        onResult(Result.failure(NoSuchElementException("No readable text found")))
+                    } else {
+                        onResult(Result.success(text))
+                    }
+                }
+                .addOnFailureListener { err ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                    onResult(Result.failure(err))
+                }
+        }.onFailure { err ->
+            if (!bmp.isRecycled) bmp.recycle()
+            onResult(Result.failure(err))
+        }
+    }
+
+    /** Exports a screenshot to a clean PDF in Documents/CLOUD_PDFs using built-in PdfDocument. */
+    fun exportToPdf(context: Context, file: File): Result<File> = runCatching {
+        val bmp = decodeForProcessing(file, 2200) ?: error("Could not read screenshot")
+        val doc = PdfDocument()
+        try {
+            val pageW = 595 // A4 width in PostScript points (72 dpi)
+            val scale = pageW.toFloat() / bmp.width.toFloat()
+            val pageH = (bmp.height * scale).toInt().coerceAtLeast(100)
+            val info = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
+            val page = doc.startPage(info)
+            val canvas: Canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(bmp, null, Rect(0, 0, pageW, pageH), Paint(Paint.FILTER_BITMAP_FLAG))
+            doc.finishPage(page)
+
+            val outDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+                "CLOUD_PDFs"
+            ).apply { mkdirs() }
+            val safeBase = file.nameWithoutExtension.take(64).ifBlank { "screenshot" }
+            var outFile = File(outDir, "$safeBase.pdf")
+            if (outFile.exists()) {
+                outFile = File(outDir, "${safeBase}_${System.currentTimeMillis()}.pdf")
+            }
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf("application/pdf"), null)
+            outFile
+        } finally {
+            doc.close()
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+}

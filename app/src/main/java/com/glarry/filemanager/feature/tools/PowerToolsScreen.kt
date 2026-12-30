@@ -51,7 +51,9 @@ import com.glarry.filemanager.core.design.*
 import com.glarry.filemanager.core.security.FastVault
 import com.glarry.filemanager.core.tools.*
 import com.glarry.filemanager.data.drive.ScheduledTrashPurgeWorker
+import com.glarry.filemanager.data.screenshot.MarkOverlayManager
 import com.glarry.filemanager.data.screenshot.ScreenshotAutoDeleteManager
+import com.glarry.filemanager.data.screenshot.ScreenshotMetadataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -77,9 +79,17 @@ fun PowerToolsScreen(
     val clipboard = LocalClipboardManager.current
 
     var tab by remember { mutableStateOf(ToolsTab.FILES) }
+    var showSwipeSort by remember { mutableStateOf(false) }
+    var showNewCollectionDialog by remember { mutableStateOf(false) }
     var canOverlay by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(context)) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         canOverlay = android.provider.Settings.canDrawOverlays(context)
+    }
+    LaunchedEffect(Unit) { ScreenshotMetadataStore.ensureLoaded(context) }
+
+    if (showSwipeSort) {
+        SwipeSortScreen(onBack = { showSwipeSort = false })
+        return
     }
     var busy by remember { mutableStateOf(false) }
     var resultTitle by remember { mutableStateOf<String?>(null) }
@@ -496,14 +506,62 @@ fun PowerToolsScreen(
             ToolsTab.MARK -> {
                 val enabled by ScreenshotAutoDeleteManager.enabled.collectAsState()
                 val queue by ScreenshotAutoDeleteManager.queue.collectAsState()
-                val recent = remember(queue.size) { ScreenshotAutoDeleteManager.listRecentScreenshots(25) }
+                val pinned by ScreenshotMetadataStore.pinned.collectAsState()
+                val notes by ScreenshotMetadataStore.notes.collectAsState()
+                val collections by ScreenshotMetadataStore.collections.collectAsState()
+                var markFilter by remember { mutableStateOf("All") } // "All", "Pinned", "Notes", "Collections"
+                val allScreenshots = remember(queue.size, pinned.size, notes.size) {
+                    ScreenshotAutoDeleteManager.listAllScreenshots(includeCollections = true)
+                }
+                val totalCount = allScreenshots.size
+                val filteredRecent = remember(allScreenshots, markFilter, pinned, notes) {
+                    when (markFilter) {
+                        "Pinned" -> allScreenshots.filter { it.absolutePath in pinned }
+                        "Notes" -> allScreenshots.filter { !notes[it.absolutePath].isNullOrBlank() }
+                        else -> allScreenshots.take(30)
+                    }
+                }
 
                 LazyColumn(
                     Modifier.fillMaxSize().background(PureWhite).padding(padding),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item {
+                    item(key = "swipe_sort_card") {
+                        Card(
+                            Modifier.fillMaxWidth().clickable { showSwipeSort = true },
+                            colors = CardDefaults.cardColors(containerColor = AccentBlueSoft),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Row(
+                                Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(AccentBlue),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Swipe, null, tint = PureWhite, modifier = Modifier.size(24.dp))
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        "Swipe & Sort",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "4-way swipe cleaner across $totalCount screenshot(s) — Delete, 45m, 2h, Keep + Undo",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                                Icon(Icons.Rounded.ChevronRight, null, tint = AccentBlue)
+                            }
+                        }
+                    }
+                    item(key = "overlay_status_card") {
                         Card(
                             Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
@@ -515,7 +573,7 @@ fun PowerToolsScreen(
                                     Column(Modifier.weight(1f)) {
                                         Text("Mark-Style Instant Screenshot Popup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            "Real-time watcher opens the Mark popup immediately after taking a screenshot.",
+                                            "Real-time watcher opens the full Mark card (OCR, QR, PDF, Pin, Note, Collection, Vault).",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )
@@ -551,7 +609,7 @@ fun PowerToolsScreen(
                                     }
                                     OutlinedButton(onClick = {
                                         val sample = ScreenshotAutoDeleteManager.listRecentScreenshots(1).firstOrNull()
-                                        if (sample != null && com.glarry.filemanager.data.screenshot.MarkOverlayManager.show(context, sample)) {
+                                        if (sample != null && MarkOverlayManager.show(context, sample)) {
                                             // Real TYPE_APPLICATION_OVERLAY popup opened!
                                         } else {
                                             context.startActivity(
@@ -563,57 +621,141 @@ fun PowerToolsScreen(
                             }
                         }
                     }
-                    if (queue.isNotEmpty()) {
-                        item(key = "header_queue") { Text("Scheduled for Auto-Delete (${queue.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
-                        items(queue, key = { "q_${it.path}" }) { item ->
-                            val minsLeft = ((item.deleteAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
-                            Card(
-                                Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-                                shape = RoundedCornerShape(12.dp)
+                    item(key = "mark_filter_chips") {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf("All", "Pinned", "Notes", "Collections").forEach { chip ->
+                                val countSuffix = when (chip) {
+                                    "Pinned" -> if (pinned.isNotEmpty()) " (${pinned.size})" else ""
+                                    "Notes" -> if (notes.isNotEmpty()) " (${notes.size})" else ""
+                                    "Collections" -> " (${collections.size})"
+                                    else -> ""
+                                }
+                                FilterChip(
+                                    selected = markFilter == chip,
+                                    onClick = { markFilter = chip },
+                                    label = { Text("$chip$countSuffix") }
+                                )
+                            }
+                        }
+                    }
+                    if (markFilter == "Collections") {
+                        item(key = "new_collection_btn") {
+                            OutlinedButton(
+                                onClick = { showNewCollectionDialog = true },
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                                        Text("Deletes in ~${minsLeft} min", style = MaterialTheme.typography.labelSmall, color = DangerRed)
-                                    }
-                                    TextButton(onClick = { ScreenshotAutoDeleteManager.keep(context, item.path) }) { Text("Keep") }
-                                    IconButton(onClick = { ScreenshotAutoDeleteManager.deleteNow(context, item.path) }) {
-                                        Icon(Icons.Rounded.Delete, "Delete now", tint = DangerRed)
+                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("New Collection")
+                            }
+                        }
+                        items(collections, key = { "col_$it" }) { name ->
+                            val dir = File(ScreenshotMetadataStore.collectionsRoot(), name)
+                            val count = dir.listFiles()?.count { it.isFile } ?: 0
+                            ToolActionCard(
+                                icon = Icons.Rounded.CollectionsBookmark,
+                                title = name,
+                                subtitle = "$count screenshot(s) • Pictures/Screenshots/Collections/$name"
+                            ) {
+                                dir.mkdirs()
+                                onOpenFolder(dir)
+                            }
+                        }
+                    } else {
+                        if (queue.isNotEmpty() && markFilter == "All") {
+                            item(key = "header_queue") { Text("Scheduled for Auto-Delete (${queue.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
+                            items(queue, key = { "q_${it.path}" }) { item ->
+                                val minsLeft = ((item.deleteAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+                                Card(
+                                    Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                            Text("Deletes in ~${minsLeft} min", style = MaterialTheme.typography.labelSmall, color = DangerRed)
+                                        }
+                                        TextButton(onClick = { ScreenshotAutoDeleteManager.keep(context, item.path) }) { Text("Keep") }
+                                        IconButton(onClick = { ScreenshotAutoDeleteManager.deleteNow(context, item.path) }) {
+                                            Icon(Icons.Rounded.Delete, "Delete now", tint = DangerRed)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    item(key = "header_recent") { Text("Recent Screenshots", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
-                    items(recent, key = { "r_${it.absolutePath}" }) { f ->
-                        Card(
-                            Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                Text("${Formatters.formatFileSize(f.length())} • ${Formatters.formatDate(f.lastModified())}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                    OutlinedButton(onClick = {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(context, f, 45)
-                                        Toast.makeText(context, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
-                                    }) { Text("45m") }
-                                    OutlinedButton(onClick = {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(context, f, 120)
-                                        Toast.makeText(context, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
-                                    }) { Text("2h") }
-                                    OutlinedButton(onClick = {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(context, f, 4320)
-                                        Toast.makeText(context, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
-                                    }) { Text("3d") }
-                                    OutlinedButton(onClick = {
-                                        scope.launch {
-                                            val res = withContext(Dispatchers.IO) { FastVault.moveToVault(context, f) }
-                                            snackbar.showSnackbar(res.fold({ "Moved to Private Vault!" }, { "Failed: ${it.message}" }))
+                        item(key = "header_recent") {
+                            Text(
+                                when (markFilter) {
+                                    "Pinned" -> "Pinned Screenshots (${filteredRecent.size})"
+                                    "Notes" -> "Screenshots with Notes (${filteredRecent.size})"
+                                    else -> "Recent Screenshots"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (filteredRecent.isEmpty()) {
+                            item(key = "empty_recent") {
+                                Text(
+                                    "No screenshots match \"$markFilter\" yet. Tap any screenshot's Popup button to Pin or add a Note.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            }
+                        }
+                        items(filteredRecent, key = { "r_${it.absolutePath}" }) { f ->
+                            val isPin = f.absolutePath in pinned
+                            val note = notes[f.absolutePath]
+                            Card(
+                                Modifier.fillMaxWidth().clickable { MarkOverlayManager.show(context, f) },
+                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (isPin) {
+                                            Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
                                         }
-                                    }) { Text("Vault") }
+                                        Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    }
+                                    Text("${Formatters.formatFileSize(f.length())} • ${Formatters.formatDate(f.lastModified())}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    if (!note.isNullOrBlank()) {
+                                        Text("Note: $note", style = MaterialTheme.typography.bodySmall, color = AccentBlue, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        OutlinedButton(onClick = {
+                                            if (!MarkOverlayManager.show(context, f)) {
+                                                context.startActivity(
+                                                    android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                        .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
+                                                )
+                                            }
+                                        }) { Text("Popup") }
+                                        OutlinedButton(onClick = {
+                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 45)
+                                            Toast.makeText(context, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
+                                        }) { Text("45m") }
+                                        OutlinedButton(onClick = {
+                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 120)
+                                            Toast.makeText(context, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
+                                        }) { Text("2h") }
+                                        OutlinedButton(onClick = {
+                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 4320)
+                                            Toast.makeText(context, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
+                                        }) { Text("3d") }
+                                        OutlinedButton(onClick = {
+                                            scope.launch {
+                                                val res = withContext(Dispatchers.IO) { FastVault.moveToVault(context, f) }
+                                                snackbar.showSnackbar(res.fold({ "Moved to Private Vault!" }, { "Failed: ${it.message}" }))
+                                            }
+                                        }) { Text("Vault") }
+                                    }
                                 }
                             }
                         }
@@ -833,6 +975,33 @@ fun PowerToolsScreen(
                 }) { Text("Compare") }
             },
             dismissButton = { TextButton(onClick = { showDiffDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showNewCollectionDialog) {
+        var colName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewCollectionDialog = false },
+            title = { Text("New Screenshot Collection") },
+            text = {
+                OutlinedTextField(
+                    value = colName,
+                    onValueChange = { colName = it },
+                    label = { Text("Collection name (e.g., Bills, Travel)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val created = ScreenshotMetadataStore.createCollection(context, colName)
+                    showNewCollectionDialog = false
+                    if (created != null) {
+                        scope.launch { snackbar.showSnackbar("Created collection \"$created\"") }
+                    }
+                }) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showNewCollectionDialog = false }) { Text("Cancel") } }
         )
     }
 

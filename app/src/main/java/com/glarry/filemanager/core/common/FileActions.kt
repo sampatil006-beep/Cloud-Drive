@@ -74,6 +74,28 @@ object FileActions {
         launch(context, Intent.createChooser(view, title).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 
+    fun editImage(context: Context, file: File) {
+        if (!file.exists()) {
+            toast(context, "File no longer exists")
+            return
+        }
+        val uri = uriFor(context, file)
+        if (uri == null) {
+            toast(context, "Could not open editor for this file")
+            return
+        }
+        val edit = Intent(Intent.ACTION_EDIT).apply {
+            setDataAndType(uri, mimeOf(file).takeIf { it.startsWith("image/") } ?: "image/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            clipData = android.content.ClipData.newUri(context.contentResolver, file.name, uri)
+        }
+        launch(
+            context,
+            Intent.createChooser(edit, "Edit screenshot")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        )
+    }
+
     fun share(context: Context, files: List<File>) {
         val existing = files.filter { it.exists() && it.isFile }
         if (existing.isEmpty()) {

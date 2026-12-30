@@ -60,6 +60,7 @@ object ScreenshotAutoDeleteManager {
     val defaultMinutes: StateFlow<Int> = _defaultMinutes.asStateFlow()
 
     fun init(context: Context) {
+        ScreenshotMetadataStore.ensureLoaded(context)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
         _defaultMinutes.value = prefs.getInt(KEY_DEFAULT_MINS, 120)
@@ -118,16 +119,28 @@ object ScreenshotAutoDeleteManager {
         return ok
     }
 
-    fun listRecentScreenshots(limit: Int = 40): List<File> {
+    fun listAllScreenshots(includeCollections: Boolean = false): List<File> {
         val dirs = listOf(
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Screenshots"),
             File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Screenshots")
         ).filter { it.isDirectory }
-        return dirs.flatMap { it.listFiles()?.toList().orEmpty() }
-            .filter { it.isFile && !it.name.startsWith('.') && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+        val exts = setOf("jpg", "jpeg", "png", "webp")
+        val files = mutableListOf<File>()
+        dirs.forEach { dir ->
+            if (includeCollections) {
+                dir.walkTopDown().maxDepth(2).filter { it.isFile }.forEach { files.add(it) }
+            } else {
+                dir.listFiles()?.forEach { if (it.isFile) files.add(it) }
+            }
+        }
+        return files
+            .filter { !it.name.startsWith('.') && it.extension.lowercase() in exts }
+            .distinctBy { it.absolutePath }
             .sortedByDescending { it.lastModified() }
-            .take(limit)
     }
+
+    fun listRecentScreenshots(limit: Int = 40): List<File> =
+        listAllScreenshots(includeCollections = false).take(limit)
 
     fun schedule(context: Context) {
         val req = PeriodicWorkRequestBuilder<ScreenshotAutoDeleteWorker>(15, TimeUnit.MINUTES).build()
@@ -141,6 +154,10 @@ object ScreenshotAutoDeleteManager {
         val current = loadQueue(context).toMutableList()
         val remaining = mutableListOf<ScheduledScreenshot>()
         for (item in current) {
+            if (ScreenshotMetadataStore.isPinned(context, item.path)) {
+                // Pinned screenshots are protected from auto-delete.
+                continue
+            }
             if (item.deleteAtMs <= now) {
                 val f = File(item.path)
                 if (!f.exists() || f.delete()) {

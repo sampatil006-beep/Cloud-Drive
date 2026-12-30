@@ -1,7 +1,9 @@
 package com.glarry.filemanager.feature.tools
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -9,16 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,30 +30,33 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.glarry.filemanager.core.common.FileActions
 import com.glarry.filemanager.core.security.FastVault
 import com.glarry.filemanager.data.screenshot.ScreenshotAutoDeleteManager
+import com.glarry.filemanager.data.screenshot.ScreenshotMetadataStore
+import com.glarry.filemanager.data.screenshot.ScreenshotTools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Mark-style floating rounded screenshot action card.
- * Appears immediately over any app after taking a screenshot (when "Display over other apps" is enabled)
- * or when tapped from the heads-up notification / "Test Popup" button.
+ * Fallback Mark-style floating rounded screenshot action card (used when overlay permission is OFF
+ * or when tapped directly from a notification). Mirrors all MarkOverlayManager actions.
  */
 class ScreenshotPopupActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScreenshotMetadataStore.ensureLoaded(this)
         val path = intent.getStringExtra(EXTRA_PATH)
-        val file = path?.let { File(it) }?.takeIf { it.isFile }
+        val initialFile = path?.let { File(it) }?.takeIf { it.isFile }
             ?: ScreenshotAutoDeleteManager.listRecentScreenshots(1).firstOrNull()
 
-        if (file == null) {
+        if (initialFile == null) {
             Toast.makeText(this, "No screenshot found", Toast.LENGTH_SHORT).show()
             finish()
             return
@@ -60,7 +64,16 @@ class ScreenshotPopupActivity : ComponentActivity() {
 
         setContent {
             val scope = rememberCoroutineScope()
+            var file by remember { mutableStateOf(initialFile) }
             var thumb by remember { mutableStateOf<Bitmap?>(null) }
+            var isPinned by remember(file.absolutePath) {
+                mutableStateOf(ScreenshotMetadataStore.isPinned(this@ScreenshotPopupActivity, file.absolutePath))
+            }
+            var inlineMode by remember { mutableStateOf<String?>(null) } // "timer", "collection", "note", "ocr", "qr", "pdf"
+            var inlineText by remember { mutableStateOf("") }
+            var noteDraft by remember { mutableStateOf(ScreenshotMetadataStore.getNote(this@ScreenshotPopupActivity, file.absolutePath)) }
+            var savedPdf by remember { mutableStateOf<File?>(null) }
+            val collections by ScreenshotMetadataStore.collections.collectAsState()
 
             LaunchedEffect(file.absolutePath) {
                 thumb = withContext(Dispatchers.IO) {
@@ -71,14 +84,14 @@ class ScreenshotPopupActivity : ComponentActivity() {
                 }
             }
 
-            // Warm Mark-inspired premium palette (always serene & tactile)
             val cardBg = Color(0xFFFAF4F2)
             val blushPill = Color(0xFFF6E0DB)
+            val bellPink = Color(0xFFFAD7DE)
             val cocoaPrimary = Color(0xFF5A4540)
             val textDark = Color(0xFF2C2220)
             val textMuted = Color(0xFF6E5D58)
-            val iconCircleBg = Color(0xFFF1E8E5)
-            val softTile = Color(0xFFF4ECEA)
+            val softTile = Color(0xFFF2EAE8)
+            val circleBg = Color.White
 
             Box(
                 modifier = Modifier
@@ -96,17 +109,17 @@ class ScreenshotPopupActivity : ComponentActivity() {
                     shadowElevation = 18.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
+                        .padding(horizontal = 16.dp)
                         .clickable(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() }
-                        ) { /* consume card clicks */ }
+                        ) { /* consume */ }
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Top Row: Screenshot Preview + Mark Timer Controls
+                        // Top Row: Preview (with Edit) + Mark title/bell + 2x2 pills
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -114,8 +127,8 @@ class ScreenshotPopupActivity : ComponentActivity() {
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(116.dp)
-                                    .height(210.dp)
+                                    .width(114.dp)
+                                    .height(216.dp)
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(Color(0xFF2A2422))
                                     .clickable {
@@ -137,10 +150,14 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                         .padding(8.dp)
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(cocoaPrimary.copy(alpha = 0.78f)),
+                                        .background(cocoaPrimary.copy(alpha = 0.85f))
+                                        .clickable {
+                                            FileActions.editImage(this@ScreenshotPopupActivity, file)
+                                            finish()
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Rounded.Edit, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Edit, "Edit", tint = Color.White, modifier = Modifier.size(16.dp))
                                 }
                             }
 
@@ -148,21 +165,29 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    "Mark",
-                                    fontSize = 24.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = textDark
-                                )
-                                Text(
-                                    "Delete this screenshot after",
-                                    fontSize = 13.sp,
-                                    lineHeight = 17.sp,
-                                    color = textMuted
-                                )
-                                Spacer(Modifier.height(4.dp))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Mark",
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textDark,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(bellPink)
+                                            .clickable { inlineMode = if (inlineMode == "timer") null else "timer" },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.NotificationAdd, "Custom timer", tint = Color(0xFF8A3A52), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                Text("Delete this screenshot after", fontSize = 13.sp, lineHeight = 17.sp, color = textMuted)
+                                Spacer(Modifier.height(6.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    MarkTimerPill("45m", blushPill, textDark, Modifier.weight(1f)) {
+                                    MarkTimerPill("45 mins", blushPill, textDark, Modifier.weight(1f)) {
                                         ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, 45)
                                         Toast.makeText(this@ScreenshotPopupActivity, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
                                         finish()
@@ -188,17 +213,17 @@ class ScreenshotPopupActivity : ComponentActivity() {
                             }
                         }
 
-                        // Middle Row: Share & delete (1 hour) + Quick actions
+                        // Row 2: Share & delete + Share + Collection + Pin
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = softTile,
+                                color = circleBg,
                                 modifier = Modifier
-                                    .weight(1.4f)
+                                    .weight(1.55f)
                                     .clickable {
                                         ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, 60)
                                         FileActions.share(this@ScreenshotPopupActivity, listOf(file))
@@ -210,47 +235,184 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.AutoDelete, null, tint = textDark, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Rounded.AutoDelete, null, tint = textDark, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Column {
-                                        Text("Share & delete", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textDark)
-                                        Text("Deletes in 1 hour", fontSize = 11.sp, color = textMuted)
+                                        Text("Share & delete", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textDark, maxLines = 1)
+                                        Text("Deletes in 1 hour", fontSize = 11.sp, color = textMuted, maxLines = 1)
                                     }
                                 }
                             }
-                            MarkCircleAction(Icons.Rounded.Share, "Share", iconCircleBg, textDark, Modifier.weight(0.6f)) {
+                            MarkCircleAction(Icons.Rounded.Share, "Share", circleBg, textDark, Modifier.weight(0.72f)) {
                                 FileActions.share(this@ScreenshotPopupActivity, listOf(file))
                                 finish()
                             }
-                            MarkCircleAction(Icons.Rounded.Lock, "Vault", iconCircleBg, textDark, Modifier.weight(0.6f)) {
+                            MarkCircleAction(Icons.Rounded.BookmarkAdd, "Collection", circleBg, textDark, Modifier.weight(0.85f)) {
+                                inlineMode = if (inlineMode == "collection") null else "collection"
+                            }
+                            MarkCircleAction(
+                                Icons.Rounded.PushPin,
+                                if (isPinned) "Pinned" else "Pin",
+                                if (isPinned) cocoaPrimary else circleBg,
+                                if (isPinned) Color.White else textDark,
+                                Modifier.weight(0.68f)
+                            ) {
+                                isPinned = ScreenshotMetadataStore.togglePin(this@ScreenshotPopupActivity, file.absolutePath)
+                                Toast.makeText(this@ScreenshotPopupActivity, if (isPinned) "Pinned!" else "Unpinned", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+
+                        // Row 3: Copy text | Hide | Note | Scan QR | PDF
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            MarkCircleAction(Icons.Rounded.ContentCopy, "Copy text", circleBg, textDark, Modifier.weight(1f)) {
+                                Toast.makeText(this@ScreenshotPopupActivity, "Reading text…", Toast.LENGTH_SHORT).show()
+                                ScreenshotTools.extractTextOcr(file) { res ->
+                                    res.onSuccess { text ->
+                                        ScreenshotTools.copyToClipboard(this@ScreenshotPopupActivity, "Screenshot text", text)
+                                        inlineText = text
+                                        inlineMode = "ocr"
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@ScreenshotPopupActivity, err.message ?: "OCR unavailable", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            MarkCircleAction(Icons.Rounded.Lock, "Hide", circleBg, textDark, Modifier.weight(1f)) {
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) { FastVault.moveToVault(this@ScreenshotPopupActivity, file) }
-                                    Toast.makeText(
-                                        this@ScreenshotPopupActivity,
-                                        if (res.isSuccess) "Moved to Private Vault!" else "Vault failed",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    Toast.makeText(this@ScreenshotPopupActivity, if (res.isSuccess) "Hidden in Vault!" else "Vault failed", Toast.LENGTH_SHORT).show()
                                     finish()
+                                }
+                            }
+                            MarkCircleAction(Icons.Rounded.EditNote, "Note", circleBg, textDark, Modifier.weight(1f)) {
+                                noteDraft = ScreenshotMetadataStore.getNote(this@ScreenshotPopupActivity, file.absolutePath)
+                                inlineMode = if (inlineMode == "note") null else "note"
+                            }
+                            MarkCircleAction(Icons.Rounded.QrCodeScanner, "Scan QR", circleBg, textDark, Modifier.weight(1f)) {
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) { ScreenshotTools.scanQrCode(file) }
+                                    res.onSuccess { decoded ->
+                                        inlineText = decoded
+                                        inlineMode = "qr"
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@ScreenshotPopupActivity, err.message ?: "No QR found", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            MarkCircleAction(Icons.Rounded.PictureAsPdf, "PDF", circleBg, textDark, Modifier.weight(1f)) {
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) { ScreenshotTools.exportToPdf(this@ScreenshotPopupActivity, file) }
+                                    res.onSuccess { pdf ->
+                                        savedPdf = pdf
+                                        inlineMode = "pdf"
+                                    }.onFailure { err ->
+                                        Toast.makeText(this@ScreenshotPopupActivity, "PDF error: ${err.message}", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         }
 
-                        // Bottom quick strip
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            MarkCircleAction(Icons.Rounded.OpenInNew, "Open", iconCircleBg, textDark) {
-                                FileActions.open(this@ScreenshotPopupActivity, file)
-                                finish()
-                            }
-                            MarkCircleAction(Icons.Rounded.DeleteForever, "Delete now", Color(0xFFF8DFDD), Color(0xFFB9433D)) {
-                                ScreenshotAutoDeleteManager.deleteNow(this@ScreenshotPopupActivity, file.absolutePath)
-                                Toast.makeText(this@ScreenshotPopupActivity, "Screenshot deleted", Toast.LENGTH_SHORT).show()
-                                finish()
-                            }
-                            MarkCircleAction(Icons.Rounded.Close, "Close", iconCircleBg, textDark) {
-                                finish()
+                        // Inline dynamic panel
+                        if (inlineMode != null) {
+                            Surface(color = softTile, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    when (inlineMode) {
+                                        "timer" -> {
+                                            Text("Custom auto-delete", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textDark)
+                                            Row(
+                                                Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf("15m" to 15, "1h" to 60, "6h" to 360, "1d" to 1440, "7d" to 10080).forEach { (lbl, mins) ->
+                                                    AssistChip(onClick = {
+                                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, mins)
+                                                        Toast.makeText(this@ScreenshotPopupActivity, "Deletes in $lbl", Toast.LENGTH_SHORT).show()
+                                                        finish()
+                                                    }, label = { Text(lbl) })
+                                                }
+                                                AssistChip(onClick = {
+                                                    ScreenshotAutoDeleteManager.deleteNow(this@ScreenshotPopupActivity, file.absolutePath)
+                                                    Toast.makeText(this@ScreenshotPopupActivity, "Deleted", Toast.LENGTH_SHORT).show()
+                                                    finish()
+                                                }, label = { Text("Delete now", color = Color(0xFFB9433D)) })
+                                            }
+                                        }
+                                        "collection" -> {
+                                            Text("Move to collection", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textDark)
+                                            Row(
+                                                Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                collections.forEach { name ->
+                                                    AssistChip(onClick = {
+                                                        scope.launch {
+                                                            val res = withContext(Dispatchers.IO) {
+                                                                ScreenshotMetadataStore.moveToCollection(this@ScreenshotPopupActivity, file, name)
+                                                            }
+                                                            res.onSuccess { moved ->
+                                                                file = moved
+                                                                Toast.makeText(this@ScreenshotPopupActivity, "Saved to \"$name\"", Toast.LENGTH_SHORT).show()
+                                                                inlineMode = null
+                                                            }.onFailure { err ->
+                                                                Toast.makeText(this@ScreenshotPopupActivity, err.message ?: "Failed", Toast.LENGTH_SHORT).show()
+                                                            }
+                                                        }
+                                                    }, label = { Text(name) })
+                                                }
+                                            }
+                                        }
+                                        "note" -> {
+                                            OutlinedTextField(
+                                                value = noteDraft,
+                                                onValueChange = { noteDraft = it },
+                                                label = { Text("Note") },
+                                                maxLines = 3,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                                TextButton(onClick = { inlineMode = null }) { Text("Cancel") }
+                                                Button(onClick = {
+                                                    ScreenshotMetadataStore.setNote(this@ScreenshotPopupActivity, file.absolutePath, noteDraft)
+                                                    Toast.makeText(this@ScreenshotPopupActivity, "Note saved!", Toast.LENGTH_SHORT).show()
+                                                    inlineMode = null
+                                                }) { Text("Save") }
+                                            }
+                                        }
+                                        "ocr", "qr" -> {
+                                            Text(
+                                                if (inlineMode == "ocr") "Text copied to clipboard" else "QR / Barcode found",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = cocoaPrimary
+                                            )
+                                            Text(inlineText, fontSize = 12.sp, color = textDark, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(onClick = {
+                                                    ScreenshotTools.copyToClipboard(this@ScreenshotPopupActivity, "Screenshot", inlineText)
+                                                    Toast.makeText(this@ScreenshotPopupActivity, "Copied!", Toast.LENGTH_SHORT).show()
+                                                }) { Text("Copy") }
+                                                if (inlineMode == "qr" && (inlineText.startsWith("http", true) || inlineText.startsWith("upi://", true))) {
+                                                    Button(onClick = {
+                                                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(inlineText))) }
+                                                        finish()
+                                                    }) { Text("Open") }
+                                                }
+                                            }
+                                        }
+                                        "pdf" -> {
+                                            val pdf = savedPdf
+                                            Text("Saved PDF: ${pdf?.name.orEmpty()}", fontSize = 12.sp, color = textDark)
+                                            if (pdf != null) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(onClick = { FileActions.open(this@ScreenshotPopupActivity, pdf); finish() }) { Text("Open PDF") }
+                                                    OutlinedButton(onClick = { FileActions.share(this@ScreenshotPopupActivity, listOf(pdf)); finish() }) { Text("Share") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -303,6 +465,6 @@ private fun MarkCircleAction(
         ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
         }
-        Text(label, fontSize = 11.sp, color = tint, textAlign = TextAlign.Center, maxLines = 1)
+        Text(label, fontSize = 11.sp, color = Color(0xFF2C2220), textAlign = TextAlign.Center, maxLines = 1)
     }
 }
