@@ -3,33 +3,33 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Top handle knob -->
+    <!-- Top handle knob (centered at x=9.5) -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF8A3A52"
         android:strokeWidth="1.9"
         android:strokeLineCap="round"
-        android:pathData="M10.5,4.2a1,1 0 0,1 2,0" />
-    <!-- Clean bell silhouette shifted slightly left so '+' breathes nicely -->
+        android:pathData="M8.6,5.8a0.9,0.9 0 0,1 1.8,0" />
+    <!-- Bell silhouette shifted left-down so '+' has generous breathing space -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF8A3A52"
         android:strokeWidth="1.85"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M16.2,10.5a4.7,4.7 0 0,0 -9.4,0c0,3.2 -1.2,5.3 -2.3,6.3h14c-1.1,-1 -2.3,-3.1 -2.3,-6.3z" />
+        android:pathData="M14.0,11.6a4.5,4.5 0 0,0 -9.0,0c0,3.0 -1.1,4.9 -2.1,5.9h13.2c-1.0,-1.0 -2.1,-2.9 -2.1,-5.9z" />
     <!-- Clapper -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF8A3A52"
         android:strokeWidth="1.85"
         android:strokeLineCap="round"
-        android:pathData="M9.6,19.4a2.1,2.1 0 0,0 3.8,0" />
-    <!-- Crisp '+' badge with breathing gap in top-right -->
+        android:pathData="M7.7,19.8a1.95,1.95 0 0,0 3.6,0" />
+    <!-- Crisp '+' badge clearly separated in top-right -->
     <path
         android:fillColor="#00000000"
         android:strokeColor="#FF8A3A52"
         android:strokeWidth="1.95"
         android:strokeLineCap="round"
-        android:pathData="M19,4.2v4.6M16.7,6.5h4.6" />
+        android:pathData="M19.6,3.4v4.2M17.5,5.5h4.2" />
 </vector>
