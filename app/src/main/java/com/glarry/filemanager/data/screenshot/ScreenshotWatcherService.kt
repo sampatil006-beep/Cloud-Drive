@@ -16,14 +16,13 @@ import java.io.File
 
 /**
  * Silent, zero-notification real-time screenshot watcher.
- * Pairs a lightweight process-level ContentObserver + FileObserver (instant <0.35s popup)
- * with [ScreenshotTriggerJobService] (official MediaStore TriggerContentUri JobScheduler)
- * so NO persistent "Snap Screenshot Watcher" notification is ever shown!
+ * Pairs instant in-process ContentObserver + FileObserver (with retry for slow OxygenOS writes)
+ * with [ScreenshotTriggerJobService] (official MediaStore TriggerContentUri JobScheduler).
+ * Uses persistent SharedPreferences deduplication so rapid back-to-back screenshots never drop!
  */
 class ScreenshotWatcherService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Legacy stub kept only so existing manifest/intents never crash.
         stopSelf()
         return START_NOT_STICKY
     }
@@ -36,36 +35,25 @@ class ScreenshotWatcherService : Service() {
         private val handler = Handler(Looper.getMainLooper())
         private var observer: ContentObserver? = null
         private val fileObservers = mutableListOf<FileObserver>()
-        private var checkRunnable: Runnable? = null
-
-        @Volatile
-        private var lastTriggeredPath: String? = null
-
-        @Volatile
-        private var lastTriggeredMs: Long = 0L
+        private val retryRunnables = mutableListOf<Runnable>()
 
         fun start(context: Context) {
             val app = context.applicationContext
-            // Immediately remove any old lingering persistent watcher notification.
+            // Immediately clear any lingering legacy foreground watcher notification.
             runCatching {
                 val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.cancel(LEGACY_WATCHER_NOTIF_ID)
             }
-            // Stop legacy foreground service if it was still running from an earlier version.
             runCatching { app.stopService(Intent(app, ScreenshotWatcherService::class.java)) }
 
-            // Schedule official zero-notification JobScheduler MediaStore trigger.
+            // Always schedule official zero-notification JobScheduler MediaStore trigger.
             ScreenshotTriggerJobService.schedule(app)
 
             // Attach in-process instant observers (zero notification!).
             if (observer == null) {
-                lastTriggeredMs = System.currentTimeMillis()
-                val r = Runnable { checkLatestStatic(app) }
-                checkRunnable = r
                 val obs = object : ContentObserver(handler) {
                     override fun onChange(selfChange: Boolean) {
-                        handler.removeCallbacks(r)
-                        handler.postDelayed(r, 400L)
+                        scheduleBurstCheck(app)
                     }
                 }
                 runCatching {
@@ -84,11 +72,10 @@ class ScreenshotWatcherService : Service() {
                 dirs.forEach { dir ->
                     runCatching {
                         @Suppress("DEPRECATION")
-                        val fo = object : FileObserver(dir.absolutePath, CLOSE_WRITE or MOVED_TO) {
+                        val fo = object : FileObserver(dir.absolutePath, CREATE or CLOSE_WRITE or MOVED_TO) {
                             override fun onEvent(event: Int, path: String?) {
-                                if (path != null && !path.startsWith('.')) {
-                                    handler.removeCallbacks(r)
-                                    handler.postDelayed(r, 320L)
+                                if (path != null && !path.startsWith('.') && !path.startsWith("pending", true)) {
+                                    scheduleBurstCheck(app)
                                 }
                             }
                         }
@@ -102,8 +89,8 @@ class ScreenshotWatcherService : Service() {
         fun stop(context: Context) {
             val app = context.applicationContext
             ScreenshotTriggerJobService.cancel(app)
-            checkRunnable?.let { handler.removeCallbacks(it) }
-            checkRunnable = null
+            retryRunnables.forEach { handler.removeCallbacks(it) }
+            retryRunnables.clear()
             observer?.let { runCatching { app.contentResolver.unregisterContentObserver(it) } }
             observer = null
             fileObservers.forEach { runCatching { it.stopWatching() } }
@@ -114,28 +101,53 @@ class ScreenshotWatcherService : Service() {
             }
         }
 
-        fun checkLatestStatic(context: Context) {
-            val app = context.applicationContext
-            if (!ScreenshotAutoDeleteManager.enabled.value) return
-            val latest = ScreenshotAutoDeleteManager.listRecentScreenshots(3).firstOrNull() ?: return
-            val now = System.currentTimeMillis()
-            val ageMs = now - latest.lastModified()
-            if (ageMs > 20_000L) return
-            if (latest.absolutePath == lastTriggeredPath && now - lastTriggeredMs < 15_000L) return
-            if (latest.lastModified() <= lastTriggeredMs - 1_500L) return
-
-            lastTriggeredPath = latest.absolutePath
-            lastTriggeredMs = now
-            onNewScreenshot(app, latest)
+        /** Checks at 300ms, 850ms, and 1600ms so slow screenshot flushes are always caught. */
+        private fun scheduleBurstCheck(app: Context) {
+            retryRunnables.forEach { handler.removeCallbacks(it) }
+            retryRunnables.clear()
+            longArrayOf(300L, 850L, 1600L).forEach { delay ->
+                val r = Runnable { checkLatestStatic(app) }
+                retryRunnables.add(r)
+                handler.postDelayed(r, delay)
+            }
         }
 
-        private fun onNewScreenshot(app: Context, file: File) {
+        fun findNewestUnseenScreenshot(context: Context): File? {
+            val app = context.applicationContext
+            if (!ScreenshotAutoDeleteManager.isEnabledPersistent(app)) return null
+            val latest = ScreenshotAutoDeleteManager.listRecentScreenshots(5)
+                .firstOrNull { it.isFile && it.length() > 1024L && !it.name.contains("pending", true) }
+                ?: return null
+            val ageMs = System.currentTimeMillis() - latest.lastModified()
+            // Generous 60s window handles delayed OS wake-ups cleanly.
+            if (ageMs > 60_000L) return null
+            return latest
+        }
+
+        fun checkLatestStatic(context: Context) {
+            val app = context.applicationContext
+            val latest = findNewestUnseenScreenshot(app) ?: return
+            triggerPopupIfNew(app, latest)
+        }
+
+        fun triggerPopupIfNew(context: Context, file: File) {
+            val app = context.applicationContext
+            if (!ScreenshotAutoDeleteManager.isEnabledPersistent(app)) return
+            if (!file.isFile || file.length() <= 1024L) return
+            if (!ScreenshotAutoDeleteManager.markScreenshotSeenIfNew(app, file)) return
+
+            // Cancel any pending retry checks once we handled this screenshot.
+            retryRunnables.forEach { handler.removeCallbacks(it) }
+            retryRunnables.clear()
+
             // Immediately index OCR + AI visual labels in background.
             ScreenshotOcrIndexer.indexSingle(app, file)
-            // Show true floating Snap popup overlay (no notification!).
+
+            // Show floating animated Snap popup overlay (no notification!).
             if (MarkOverlayManager.show(app, file)) {
                 return
             }
+
             // Fallback notification only if "Display over other apps" permission is NOT granted.
             val popupIntent = Intent(app, ScreenshotPopupActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)

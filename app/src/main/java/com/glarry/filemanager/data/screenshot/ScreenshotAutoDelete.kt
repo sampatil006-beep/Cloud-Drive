@@ -59,6 +59,33 @@ object ScreenshotAutoDeleteManager {
     private val _defaultMinutes = MutableStateFlow(120) // 2h default
     val defaultMinutes: StateFlow<Int> = _defaultMinutes.asStateFlow()
 
+    fun isEnabledPersistent(context: Context): Boolean {
+        val on = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ENABLED, false)
+        if (_enabled.value != on) _enabled.value = on
+        return on
+    }
+
+    /** Returns true if this screenshot path has not been popped up yet, and marks it seen atomically. */
+    fun markScreenshotSeenIfNew(context: Context, file: File): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastPath = prefs.getString("last_popup_path", null)
+        val lastMtime = prefs.getLong("last_popup_mtime", 0L)
+        val path = file.absolutePath
+        val mtime = file.lastModified()
+        if (path == lastPath && mtime <= lastMtime) return false
+        if (mtime < lastMtime && path != lastPath) {
+            // Older file than what we already handled
+            return false
+        }
+        prefs.edit()
+            .putString("last_popup_path", path)
+            .putLong("last_popup_mtime", mtime)
+            .putLong(KEY_SEEN, maxOf(prefs.getLong(KEY_SEEN, 0L), mtime))
+            .apply()
+        return true
+    }
+
     fun init(context: Context) {
         ScreenshotMetadataStore.ensureLoaded(context)
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -81,6 +108,11 @@ object ScreenshotAutoDeleteManager {
         }
         _enabled.value = on
         if (on) {
+            val now = System.currentTimeMillis()
+            prefs.edit()
+                .putLong(KEY_SEEN, now)
+                .putLong("last_popup_mtime", now)
+                .apply()
             schedule(context)
             ScreenshotWatcherService.start(context)
         } else {
