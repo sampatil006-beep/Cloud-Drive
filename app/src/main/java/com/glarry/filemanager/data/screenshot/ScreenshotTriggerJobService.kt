@@ -145,8 +145,8 @@ class ScreenshotTriggerJobService : JobService() {
                             JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS
                         )
                     )
-                    .setTriggerContentUpdateDelay(150L)
-                    .setTriggerContentMaxDelay(600L)
+                    .setTriggerContentUpdateDelay(10L)
+                    .setTriggerContentMaxDelay(50L)
                     .build()
                 js.schedule(info)
             }

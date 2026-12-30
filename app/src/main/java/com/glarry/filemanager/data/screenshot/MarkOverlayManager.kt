@@ -113,45 +113,45 @@ object MarkOverlayManager {
                 activeBellRunnable = ringRunnable
                 mainHandler.postDelayed(ringRunnable, 650L)
 
-                // 1. Backdrop gentle fade-in
+                // 1. Backdrop snappy fade-in
                 root.alpha = 0f
                 root.animate()
                     .alpha(1f)
-                    .setDuration(200)
+                    .setDuration(140)
                     .setInterpolator(DecelerateInterpolator())
                     .start()
 
-                // 2. Card spring-overshoot slide-up entrance
+                // 2. Card crisp spring-overshoot slide-up entrance
                 val liftPx = TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_DIP, 34f, app.resources.displayMetrics
+                    TypedValue.COMPLEX_UNIT_DIP, 28f, app.resources.displayMetrics
                 )
                 card.alpha = 0f
-                card.scaleX = 0.88f
-                card.scaleY = 0.88f
+                card.scaleX = 0.90f
+                card.scaleY = 0.90f
                 card.translationY = liftPx
                 card.animate()
                     .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationY(0f)
-                    .setDuration(320)
-                    .setInterpolator(OvershootInterpolator(1.05f))
+                    .setDuration(230)
+                    .setInterpolator(OvershootInterpolator(1.04f))
                     .start()
 
-                // 3. Staggered pop-in on every action button for a refined, tactile feel
+                // 3. Crisp rapid staggered pop-in on action buttons
                 animatedActions.forEachIndexed { idx, v ->
                     v.alpha = 0f
-                    v.scaleX = 0.72f
-                    v.scaleY = 0.72f
-                    v.translationY = liftPx * 0.25f
+                    v.scaleX = 0.78f
+                    v.scaleY = 0.78f
+                    v.translationY = liftPx * 0.2f
                     v.animate()
                         .alpha(1f)
                         .scaleX(1f)
                         .scaleY(1f)
                         .translationY(0f)
-                        .setStartDelay(95L + idx * 24L)
-                        .setDuration(240)
-                        .setInterpolator(OvershootInterpolator(1.15f))
+                        .setStartDelay(55L + idx * 14L)
+                        .setDuration(175)
+                        .setInterpolator(OvershootInterpolator(1.1f))
                         .start()
                 }
             }.onFailure { err ->
@@ -390,13 +390,16 @@ object MarkOverlayManager {
 
         io.execute {
             val bmp = runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = 6
+                    inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                }
                 BitmapFactory.decodeFile(currentFile.absolutePath, opts)
             }.getOrNull()
             if (bmp != null) {
                 mainHandler.post {
                     thumbView.setImageBitmap(bmp)
-                    thumbView.animate().alpha(1f).setDuration(220).start()
+                    thumbView.animate().alpha(1f).setDuration(120).start()
                 }
             }
         }

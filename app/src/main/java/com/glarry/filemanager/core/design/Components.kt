@@ -220,28 +220,32 @@ fun GlarryBottomBar(
             ) {
                 val isCompact = maxWidth < 340.dp
                 val isWide = maxWidth >= 460.dp
-                val iconSize = if (isCompact) 18.dp else 20.dp
+                val iconSize = when {
+                    isCompact -> 23.dp
+                    isWide -> 26.dp
+                    else -> 25.dp
+                }
                 val pillWidth = when {
-                    isCompact -> 38.dp
-                    isWide -> 52.dp
-                    else -> 44.dp
+                    isCompact -> 56.dp
+                    isWide -> 72.dp
+                    else -> 64.dp
                 }
                 val pillHeight = when {
-                    isCompact -> 24.dp
-                    isWide -> 28.dp
-                    else -> 26.dp
+                    isCompact -> 30.dp
+                    isWide -> 36.dp
+                    else -> 34.dp
                 }
                 val labelSize = when {
-                    isCompact -> 9.sp
-                    isWide -> 10.5.sp
-                    else -> 9.8.sp
+                    isCompact -> 11.sp
+                    isWide -> 12.5.sp
+                    else -> 12.sp
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 58.dp)
-                        .padding(horizontal = if (isCompact) 4.dp else 8.dp, vertical = 6.dp),
+                        .heightIn(min = 68.dp)
+                        .padding(horizontal = if (isCompact) 6.dp else 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { index, item ->
