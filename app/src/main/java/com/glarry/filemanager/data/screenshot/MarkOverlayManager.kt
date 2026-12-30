@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
@@ -45,6 +46,8 @@ import android.widget.TextView
 import android.widget.Toast
 import com.glarry.filemanager.R
 import com.glarry.filemanager.core.common.FileActions
+import com.glarry.filemanager.core.design.ThemeMode
+import com.glarry.filemanager.core.design.ThemePreferences
 import com.glarry.filemanager.core.security.FastVault
 import java.io.File
 import java.util.concurrent.Executors
@@ -229,9 +232,139 @@ object MarkOverlayManager {
         }
     }
 
+    private data class SnapPalette(
+        val isDark: Boolean,
+        val cardBg: Int,
+        val cardBorder: Int,
+        val blushPill: Int,
+        val primaryBg: Int,
+        val primaryFg: Int,
+        val bellGradStart: Int,
+        val bellGradEnd: Int,
+        val bellBorder: Int,
+        val bellTint: Int,
+        val textDark: Int,
+        val textMuted: Int,
+        val softTile: Int,
+        val circleBg: Int,
+        val dangerBg: Int,
+        val dangerFg: Int,
+        val backdropDim: Float,
+        val thumbBg: Int
+    )
+
+    private fun resolvePalette(ctx: Context): SnapPalette {
+        val mode = ThemePreferences.mode.value
+        val sysDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        return when {
+            mode == ThemeMode.MARK_DARK -> SnapPalette(
+                isDark = true,
+                cardBg = Color.parseColor("#231D1B"),
+                cardBorder = Color.parseColor("#3D322E"),
+                blushPill = Color.parseColor("#392F2B"),
+                primaryBg = Color.parseColor("#E3C3B9"),
+                primaryFg = Color.parseColor("#211A17"),
+                bellGradStart = Color.parseColor("#4E2B37"),
+                bellGradEnd = Color.parseColor("#3E212B"),
+                bellBorder = Color.parseColor("#66E89BAE"),
+                bellTint = Color.parseColor("#F7B8C8"),
+                textDark = Color.parseColor("#F5ECE8"),
+                textMuted = Color.parseColor("#B8A69F"),
+                softTile = Color.parseColor("#2F2724"),
+                circleBg = Color.parseColor("#342B28"),
+                dangerBg = Color.parseColor("#4A2220"),
+                dangerFg = Color.parseColor("#FF8A80"),
+                backdropDim = 0.62f,
+                thumbBg = Color.parseColor("#181312")
+            )
+            mode == ThemeMode.AMOLED -> SnapPalette(
+                isDark = true,
+                cardBg = Color.parseColor("#0D0F12"),
+                cardBorder = Color.parseColor("#262B33"),
+                blushPill = Color.parseColor("#1C2128"),
+                primaryBg = Color.parseColor("#3B82F6"),
+                primaryFg = Color.WHITE,
+                bellGradStart = Color.parseColor("#2D1E2F"),
+                bellGradEnd = Color.parseColor("#221624"),
+                bellBorder = Color.parseColor("#55C084FC"),
+                bellTint = Color.parseColor("#E9B4FA"),
+                textDark = Color.parseColor("#F1F5F9"),
+                textMuted = Color.parseColor("#94A3B8"),
+                softTile = Color.parseColor("#161A20"),
+                circleBg = Color.parseColor("#1B2028"),
+                dangerBg = Color.parseColor("#3A1616"),
+                dangerFg = Color.parseColor("#FF7A72"),
+                backdropDim = 0.70f,
+                thumbBg = Color.parseColor("#050608")
+            )
+            mode == ThemeMode.DARK || (mode == ThemeMode.SYSTEM && sysDark) -> SnapPalette(
+                isDark = true,
+                cardBg = Color.parseColor("#1B1F26"),
+                cardBorder = Color.parseColor("#2E3540"),
+                blushPill = Color.parseColor("#272E3A"),
+                primaryBg = Color.parseColor("#3B82F6"),
+                primaryFg = Color.WHITE,
+                bellGradStart = Color.parseColor("#382332"),
+                bellGradEnd = Color.parseColor("#2B1B27"),
+                bellBorder = Color.parseColor("#55F472B6"),
+                bellTint = Color.parseColor("#F9A8D4"),
+                textDark = Color.parseColor("#F1F5F9"),
+                textMuted = Color.parseColor("#9BA6B8"),
+                softTile = Color.parseColor("#232933"),
+                circleBg = Color.parseColor("#272E38"),
+                dangerBg = Color.parseColor("#3E1B1A"),
+                dangerFg = Color.parseColor("#FF8A80"),
+                backdropDim = 0.62f,
+                thumbBg = Color.parseColor("#12151A")
+            )
+            mode == ThemeMode.MARK_LIGHT -> SnapPalette(
+                isDark = false,
+                cardBg = Color.parseColor("#FAF4F2"),
+                cardBorder = Color.parseColor("#225A4540"),
+                blushPill = Color.parseColor("#F6E0DB"),
+                primaryBg = Color.parseColor("#5A4540"),
+                primaryFg = Color.WHITE,
+                bellGradStart = Color.parseColor("#FCE0E6"),
+                bellGradEnd = Color.parseColor("#F7C8D4"),
+                bellBorder = Color.parseColor("#44C97D92"),
+                bellTint = Color.parseColor("#8A3A52"),
+                textDark = Color.parseColor("#2C2220"),
+                textMuted = Color.parseColor("#6E5D58"),
+                softTile = Color.parseColor("#F2EAE8"),
+                circleBg = Color.parseColor("#FFFFFF"),
+                dangerBg = Color.parseColor("#F8DFDD"),
+                dangerFg = Color.parseColor("#B9433D"),
+                backdropDim = 0.48f,
+                thumbBg = Color.parseColor("#2B2523")
+            )
+            else -> SnapPalette(
+                isDark = false,
+                cardBg = Color.parseColor("#FFFFFF"),
+                cardBorder = Color.parseColor("#1A0F172A"),
+                blushPill = Color.parseColor("#EAF1FF"),
+                primaryBg = Color.parseColor("#2563EB"),
+                primaryFg = Color.WHITE,
+                bellGradStart = Color.parseColor("#FCE4EC"),
+                bellGradEnd = Color.parseColor("#F8BBD0"),
+                bellBorder = Color.parseColor("#44EC407A"),
+                bellTint = Color.parseColor("#9C2754"),
+                textDark = Color.parseColor("#0F172A"),
+                textMuted = Color.parseColor("#64748B"),
+                softTile = Color.parseColor("#F1F5F9"),
+                circleBg = Color.parseColor("#F8FAFC"),
+                dangerBg = Color.parseColor("#FEE2E2"),
+                dangerFg = Color.parseColor("#B91C1C"),
+                backdropDim = 0.46f,
+                thumbBg = Color.parseColor("#1E293B")
+            )
+        }
+    }
+
     private fun buildOverlayView(ctx: Context, initialFile: File): OverlayBundle {
         var currentFile = initialFile
         val animatedActions = mutableListOf<View>()
+        val pal = resolvePalette(ctx)
 
         fun dp(v: Int) = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics
@@ -242,7 +375,7 @@ object MarkOverlayManager {
             cornerRadius = dp(radiusDp).toFloat()
         }
 
-        fun ripple(color: Int, radiusDp: Int, rippleColor: Int = Color.parseColor("#1A5A4540")): RippleDrawable =
+        fun ripple(color: Int, radiusDp: Int, rippleColor: Int = if (pal.isDark) Color.parseColor("#2AFFFFFF") else Color.parseColor("#1A5A4540")): RippleDrawable =
             RippleDrawable(ColorStateList.valueOf(rippleColor), rounded(color, radiusDp), rounded(color, radiusDp))
 
         fun vectorIcon(resId: Int, tint: Int): ImageView = ImageView(ctx).apply {
@@ -251,16 +384,15 @@ object MarkOverlayManager {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
 
-        val cardBg = Color.parseColor("#FAF4F2")
-        val blushPill = Color.parseColor("#F6E0DB")
-        val bellPinkBg = Color.parseColor("#FAD7DE")
-        val cocoaPrimary = Color.parseColor("#5A4540")
-        val textDark = Color.parseColor("#2C2220")
-        val textMuted = Color.parseColor("#6E5D58")
-        val softTile = Color.parseColor("#F2EAE8")
-        val circleBg = Color.parseColor("#FFFFFF")
-        val dangerBg = Color.parseColor("#F8DFDD")
-        val dangerFg = Color.parseColor("#B9433D")
+        val cardBg = pal.cardBg
+        val blushPill = pal.blushPill
+        val cocoaPrimary = pal.primaryBg
+        val textDark = pal.textDark
+        val textMuted = pal.textMuted
+        val softTile = pal.softTile
+        val circleBg = pal.circleBg
+        val dangerBg = pal.dangerBg
+        val dangerFg = pal.dangerFg
 
         val backdrop = object : FrameLayout(ctx) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -279,7 +411,11 @@ object MarkOverlayManager {
 
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(cardBg, 30)
+            background = GradientDrawable().apply {
+                setColor(cardBg)
+                cornerRadius = dp(30).toFloat()
+                setStroke(dp(1), pal.cardBorder)
+            }
             elevation = dp(20).toFloat()
             setPadding(dp(18), dp(18), dp(18), dp(16))
             isClickable = true
@@ -343,7 +479,7 @@ object MarkOverlayManager {
         }
 
         val thumbFrame = FrameLayout(ctx).apply {
-            background = rounded(Color.parseColor("#2B2523"), 22)
+            background = rounded(pal.thumbBg, 22)
             clipToOutline = true
             elevation = dp(4).toFloat()
             setOnClickListener {
@@ -423,15 +559,15 @@ object MarkOverlayManager {
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
-        val bellIconView = vectorIcon(R.drawable.ic_snap_bell, Color.parseColor("#8A3A52"))
+        val bellIconView = vectorIcon(R.drawable.ic_snap_bell, pal.bellTint)
         val bellDrawable = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            colors = intArrayOf(Color.parseColor("#FCE0E6"), Color.parseColor("#F7C8D4"))
+            colors = intArrayOf(pal.bellGradStart, pal.bellGradEnd)
             orientation = GradientDrawable.Orientation.TL_BR
-            setStroke(dp(1), Color.parseColor("#44C97D92"))
+            setStroke(dp(1), pal.bellBorder)
         }
         val bellBtn = FrameLayout(ctx).apply {
-            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#288A3A52")), bellDrawable, bellDrawable)
+            background = RippleDrawable(ColorStateList.valueOf(pal.bellBorder), bellDrawable, bellDrawable)
             elevation = dp(2).toFloat()
             setOnClickListener {
                 // Play a crisp celebratory bell ring when tapped!
@@ -496,7 +632,7 @@ object MarkOverlayManager {
         })
 
         // Studio-grade animated shredder graphic
-        val shredderView = AnimatedShredderView(ctx)
+        val shredderView = AnimatedShredderView(ctx, pal.isDark)
         rightCol.addView(
             shredderView,
             LinearLayout.LayoutParams(dp(116), dp(66)).apply {
@@ -541,7 +677,7 @@ object MarkOverlayManager {
             Toast.makeText(ctx, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
             dismiss()
         }
-        val pKeep = makePill("Keep", cocoaPrimary, Color.WHITE) {
+        val pKeep = makePill("Keep", cocoaPrimary, pal.primaryFg) {
             ScreenshotAutoDeleteManager.keep(ctx, currentFile.absolutePath)
             Toast.makeText(ctx, "Screenshot kept", Toast.LENGTH_SHORT).show()
             dismiss()
@@ -599,7 +735,7 @@ object MarkOverlayManager {
             gravity = Gravity.CENTER_VERTICAL
             background = ripple(circleBg, 20)
             elevation = dp(1).toFloat()
-            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setPadding(dp(10), dp(13), dp(10), dp(13))
             setOnClickListener {
                 ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 60)
                 dismiss()
@@ -610,25 +746,25 @@ object MarkOverlayManager {
         }
         shareDeleteTile.addView(
             vectorIcon(R.drawable.ic_snap_auto_delete, textDark),
-            LinearLayout.LayoutParams(dp(21), dp(21)).apply { marginEnd = dp(9) }
+            LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(7) }
         )
         val sdTextCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         sdTextCol.addView(TextView(ctx).apply {
             text = "Share & delete"
-            textSize = 13f
+            textSize = 11.8f
             setTextColor(textDark)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             maxLines = 1
         })
         sdTextCol.addView(TextView(ctx).apply {
-            text = "Deletes in 1 hour"
-            textSize = 11f
+            text = "Deletes in 1 hr"
+            textSize = 10.5f
             setTextColor(textMuted)
             maxLines = 1
         })
         shareDeleteTile.addView(sdTextCol)
         animatedActions.add(shareDeleteTile)
-        midRow.addView(shareDeleteTile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.55f).apply { marginEnd = dp(6) })
+        midRow.addView(shareDeleteTile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.85f).apply { marginEnd = dp(6) })
 
         val (shareCol, _) = makeCircleAction(R.drawable.ic_snap_share, "Share") {
             dismiss()
@@ -681,11 +817,11 @@ object MarkOverlayManager {
             R.drawable.ic_snap_pin,
             if (isPinned) "Pinned" else "Pin",
             bg = if (isPinned) cocoaPrimary else circleBg,
-            tint = if (isPinned) Color.WHITE else textDark
+            tint = if (isPinned) pal.primaryFg else textDark
         ) {
             isPinned = ScreenshotMetadataStore.togglePin(ctx, currentFile.absolutePath)
             pinTriple.first.background = ripple(if (isPinned) cocoaPrimary else circleBg, 23)
-            pinTriple.second.setColorFilter(if (isPinned) Color.WHITE else textDark)
+            pinTriple.second.setColorFilter(if (isPinned) pal.primaryFg else textDark)
             pinTriple.third.text = if (isPinned) "Pinned" else "Pin"
             Toast.makeText(ctx, if (isPinned) "Pinned (won't auto-delete)" else "Unpinned", Toast.LENGTH_SHORT).show()
         }
@@ -774,7 +910,7 @@ object MarkOverlayManager {
                     makeSmallChip("Cancel", circleBg, textMuted) { hideInline() },
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) }
                 )
-                btns.addView(makeSmallChip("Save Note", cocoaPrimary, Color.WHITE) {
+                btns.addView(makeSmallChip("Save Note", cocoaPrimary, pal.primaryFg) {
                     ScreenshotMetadataStore.setNote(ctx, currentFile.absolutePath, input.text.toString())
                     Toast.makeText(ctx, "Note saved!", Toast.LENGTH_SHORT).show()
                     hideInline()
@@ -814,7 +950,7 @@ object MarkOverlayManager {
                             )
                             if (decoded.startsWith("http://", true) || decoded.startsWith("https://", true) || decoded.startsWith("upi://", true)) {
                                 btns.addView(
-                                    makeSmallChip("Open", cocoaPrimary, Color.WHITE) {
+                                    makeSmallChip("Open", cocoaPrimary, pal.primaryFg) {
                                         dismiss()
                                         runCatching {
                                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(decoded)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -849,7 +985,7 @@ object MarkOverlayManager {
                             })
                             val btns = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                             btns.addView(
-                                makeSmallChip("Open PDF", cocoaPrimary, Color.WHITE) {
+                                makeSmallChip("Open PDF", cocoaPrimary, pal.primaryFg) {
                                     dismiss()
                                     runCatching { FileActions.open(ctx, pdf) }
                                 },
@@ -903,21 +1039,31 @@ object MarkOverlayManager {
  *  - Gently fluttering curved paper strips emerging below and fading softly
  *  - Subtle soft shadow anchoring the shredder cleanly onto the card surface
  */
-private class AnimatedShredderView(context: Context) : View(context) {
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#18362B28") }
+private class AnimatedShredderView(context: Context, private val isDark: Boolean = false) : View(context) {
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.parseColor("#35000000") else Color.parseColor("#18362B28")
+    }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3BFFFFFF") }
+    private val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.parseColor("#2AFFFFFF") else Color.parseColor("#3BFFFFFF")
+    }
     private val lowerTrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2A000000") }
     private val intakePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#303E47") }
     private val outputSlotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#253139") }
-    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFFFFF") }
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.parseColor("#E6DDD9") else Color.parseColor("#FFFFFF")
+    }
     private val paperBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D5C9C5")
+        color = if (isDark) Color.parseColor("#7A6B66") else Color.parseColor("#D5C9C5")
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DFC7C1") }
-    private val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F0B8B0") }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.parseColor("#B59E97") else Color.parseColor("#DFC7C1")
+    }
+    private val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDark) Color.parseColor("#DE9B92") else Color.parseColor("#F0B8B0")
+    }
     private val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stripPath = Path()
@@ -1010,7 +1156,11 @@ private class AnimatedShredderView(context: Context) : View(context) {
             stripPath.quadTo(sx + stripW + sway * 0.5f, topY + len * 0.55f, sx + stripW, topY)
             stripPath.close()
 
-            stripPaint.color = if (i % 2 == 0) Color.WHITE else Color.parseColor("#EFE4E0")
+            stripPaint.color = if (isDark) {
+                if (i % 2 == 0) Color.parseColor("#E6DDD9") else Color.parseColor("#C9BCB7")
+            } else {
+                if (i % 2 == 0) Color.WHITE else Color.parseColor("#EFE4E0")
+            }
             stripPaint.alpha = alpha
             canvas.drawPath(stripPath, stripPaint)
         }

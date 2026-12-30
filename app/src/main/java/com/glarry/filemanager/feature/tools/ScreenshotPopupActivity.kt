@@ -84,14 +84,41 @@ class ScreenshotPopupActivity : ComponentActivity() {
                 }
             }
 
-            val cardBg = Color(0xFFFAF4F2)
-            val blushPill = Color(0xFFF6E0DB)
-            val bellPink = Color(0xFFFAD7DE)
-            val cocoaPrimary = Color(0xFF5A4540)
-            val textDark = Color(0xFF2C2220)
-            val textMuted = Color(0xFF6E5D58)
-            val softTile = Color(0xFFF2EAE8)
-            val circleBg = Color.White
+            val mode by com.glarry.filemanager.core.design.ThemePreferences.mode.collectAsState()
+            val sysDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val isDarkTheme = when (mode) {
+                com.glarry.filemanager.core.design.ThemeMode.MARK_DARK,
+                com.glarry.filemanager.core.design.ThemeMode.DARK,
+                com.glarry.filemanager.core.design.ThemeMode.AMOLED -> true
+                com.glarry.filemanager.core.design.ThemeMode.SYSTEM -> sysDark
+                else -> false
+            }
+            val cardBg = when {
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_DARK -> Color(0xFF231D1B)
+                mode == com.glarry.filemanager.core.design.ThemeMode.AMOLED -> Color(0xFF0D0F12)
+                isDarkTheme -> Color(0xFF1B1F26)
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_LIGHT -> Color(0xFFFAF4F2)
+                else -> Color.White
+            }
+            val blushPill = when {
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_DARK -> Color(0xFF392F2B)
+                mode == com.glarry.filemanager.core.design.ThemeMode.AMOLED -> Color(0xFF1C2128)
+                isDarkTheme -> Color(0xFF272E3A)
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_LIGHT -> Color(0xFFF6E0DB)
+                else -> Color(0xFFEAF1FF)
+            }
+            val bellPink = if (isDarkTheme) Color(0xFF472834) else Color(0xFFFAD7DE)
+            val cocoaPrimary = when {
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_DARK -> Color(0xFFE3C3B9)
+                isDarkTheme -> Color(0xFF3B82F6)
+                mode == com.glarry.filemanager.core.design.ThemeMode.MARK_LIGHT -> Color(0xFF5A4540)
+                else -> Color(0xFF2563EB)
+            }
+            val textDark = if (isDarkTheme) Color(0xFFF5ECE8) else Color(0xFF2C2220)
+            val textMuted = if (isDarkTheme) Color(0xFFB8A69F) else Color(0xFF6E5D58)
+            val softTile = if (isDarkTheme) Color(0xFF2F2724) else Color(0xFFF2EAE8)
+            val circleBg = if (isDarkTheme) Color(0xFF342B28) else Color.White
 
             Box(
                 modifier = Modifier
@@ -204,7 +231,7 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                         Toast.makeText(this@ScreenshotPopupActivity, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
                                         finish()
                                     }
-                                    MarkTimerPill("Keep", cocoaPrimary, Color.White, Modifier.weight(1f)) {
+                                    MarkTimerPill("Keep", cocoaPrimary, if (mode == com.glarry.filemanager.core.design.ThemeMode.MARK_DARK) Color(0xFF211A17) else Color.White, Modifier.weight(1f)) {
                                         ScreenshotAutoDeleteManager.keep(this@ScreenshotPopupActivity, file.absolutePath)
                                         Toast.makeText(this@ScreenshotPopupActivity, "Kept safely", Toast.LENGTH_SHORT).show()
                                         finish()
