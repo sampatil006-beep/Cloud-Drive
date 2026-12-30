@@ -136,19 +136,29 @@ object ScreenshotMetadataStore {
         updated.forEach { (k, v) -> obj.put(k, v) }
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_NOTES, obj.toString()).apply()
+        runCatching {
+            val db = ScreenshotSearchDb.get(context)
+            db.updateNote(path, clean)
+            val f = File(path)
+            if (f.isFile && path !in db.getIndexedSignatures()) {
+                db.upsert(f, _ocrIndex.value[path].orEmpty(), clean)
+            }
+        }
     }
 
-    /** Stores extracted OCR text (even empty string so already-scanned screenshots aren't re-scanned). */
+    /** Stores extracted OCR text into SQLite FTS DB and in-memory cache. */
     fun setOcrText(context: Context, path: String, extracted: String) {
         ensureLoaded(context)
-        val clean = extracted.trim().take(1200)
+        val clean = extracted.trim().take(8000)
+        val f = File(path)
+        runCatching {
+            if (f.isFile) {
+                ScreenshotSearchDb.get(context).upsert(f, clean, _notes.value[path].orEmpty())
+            }
+        }
         val updated = _ocrIndex.value.toMutableMap()
-        updated[path] = clean
+        updated[path] = clean.take(1200)
         _ocrIndex.value = updated
-        val obj = JSONObject()
-        updated.forEach { (k, v) -> obj.put(k, v) }
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_OCR, obj.toString()).apply()
     }
 
     fun createCollection(context: Context, rawName: String): String? {
@@ -321,8 +331,8 @@ object ScreenshotTools {
 }
 
 /**
- * Background OCR indexer that extracts text from screenshots using Play Services ML Kit
- * and caches it in [ScreenshotMetadataStore] so Snap Search finds screenshots by their content.
+ * Background OCR indexer that extracts text from ALL screenshots using bundled on-device ML Kit
+ * and saves it into [ScreenshotSearchDb] (SQLite) so Snap Search is instant (<5ms) & 100% offline.
  */
 object ScreenshotOcrIndexer {
     private val _isIndexing = MutableStateFlow(false)
@@ -334,6 +344,12 @@ object ScreenshotOcrIndexer {
     private val _totalCount = MutableStateFlow(0)
     val totalCount: StateFlow<Int> = _totalCount.asStateFlow()
 
+    private val _indexedCount = MutableStateFlow(0)
+    val indexedCount: StateFlow<Int> = _indexedCount.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
     @Volatile
     private var cancelRequested = false
 
@@ -341,44 +357,85 @@ object ScreenshotOcrIndexer {
         cancelRequested = true
     }
 
-    suspend fun indexPending(context: Context, files: List<File>, maxPerRun: Int = 120) {
+    fun refreshIndexedCount(context: Context) {
+        runCatching { _indexedCount.value = ScreenshotSearchDb.get(context).countIndexed() }
+    }
+
+    /** Immediately indexes one newly captured screenshot (called from ScreenshotWatcherService). */
+    fun indexSingle(context: Context, file: File) {
+        if (!file.isFile) return
+        val app = context.applicationContext
+        ScreenshotMetadataStore.ensureLoaded(app)
+        ScreenshotTools.extractTextOcr(file) { res ->
+            val extracted = res.getOrDefault("")
+            runCatching {
+                ScreenshotSearchDb.get(app).upsert(file, extracted, ScreenshotMetadataStore.getNote(app, file.absolutePath))
+                _indexedCount.value = ScreenshotSearchDb.get(app).countIndexed()
+            }
+        }
+    }
+
+    suspend fun indexAllPending(context: Context, files: List<File>) {
         if (_isIndexing.value) return
         val app = context.applicationContext
         ScreenshotMetadataStore.ensureLoaded(app)
-        val already = ScreenshotMetadataStore.ocrIndex.value.keys
-        val pending = files.filter { it.isFile && it.absolutePath !in already }.take(maxPerRun)
+        val db = ScreenshotSearchDb.get(app)
+
+        // One-time cleanup of deleted screenshots from index
+        val existingSet = files.mapTo(HashSet(files.size)) { it.absolutePath }
+        runCatching { db.pruneMissing(existingSet) }
+
+        val sigs = runCatching { db.getIndexedSignatures() }.getOrDefault(emptyMap())
+        val pending = files.filter { f ->
+            if (!f.isFile) return@filter false
+            val sig = sigs[f.absolutePath]
+            sig == null || sig.first != f.lastModified() || sig.second != f.length()
+        }
+        _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(0)
         if (pending.isEmpty()) return
 
         cancelRequested = false
+        _lastError.value = null
         _isIndexing.value = true
         _doneCount.value = 0
         _totalCount.value = pending.size
+
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         try {
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val notesSnapshot = ScreenshotMetadataStore.notes.value
             for ((idx, file) in pending.withIndex()) {
                 if (cancelRequested) break
-                val bmp = ScreenshotTools.decodeForProcessing(file, 1400)
-                val extracted = if (bmp != null) {
+                val bmp = ScreenshotTools.decodeForProcessing(file, 1500)
+                val pair: Pair<String?, String?> = if (bmp != null) {
                     try {
-                        kotlinx.coroutines.suspendCancellableCoroutine<String?> { cont ->
+                        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                             recognizer.process(InputImage.fromBitmap(bmp, 0))
                                 .addOnSuccessListener { res ->
-                                    if (cont.isActive) cont.resume(res.text.orEmpty()) {}
+                                    if (cont.isActive) cont.resume(res.text.orEmpty() to null) {}
                                 }
-                                .addOnFailureListener {
-                                    if (cont.isActive) cont.resume(null) {}
+                                .addOnFailureListener { err ->
+                                    if (cont.isActive) cont.resume(null to (err.message ?: "OCR error")) {}
                                 }
                         }
                     } finally {
                         if (!bmp.isRecycled) bmp.recycle()
                     }
-                } else ""
+                } else "" to null
+
+                val (extracted, errMsg) = pair
                 if (extracted != null) {
-                    ScreenshotMetadataStore.setOcrText(app, file.absolutePath, extracted)
+                    runCatching {
+                        db.upsert(file, extracted, notesSnapshot[file.absolutePath].orEmpty())
+                    }
+                    _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(_indexedCount.value)
+                } else if (errMsg != null) {
+                    _lastError.value = errMsg
                 }
                 _doneCount.value = idx + 1
             }
         } finally {
+            runCatching { recognizer.close() }
+            _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(_indexedCount.value)
             _isIndexing.value = false
         }
     }

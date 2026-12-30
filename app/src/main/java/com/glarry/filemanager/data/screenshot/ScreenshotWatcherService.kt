@@ -103,6 +103,8 @@ class ScreenshotWatcherService : Service() {
     }
 
     private fun onNewScreenshot(file: File) {
+        // Immediately index OCR text in background so new screenshots are searchable right away.
+        ScreenshotOcrIndexer.indexSingle(applicationContext, file)
         // Use a real TYPE_APPLICATION_OVERLAY window directly — never blocked by Android 14/15/16 BAL rules!
         if (MarkOverlayManager.show(this, file)) {
             return

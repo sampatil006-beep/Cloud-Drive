@@ -56,6 +56,8 @@ import com.glarry.filemanager.data.screenshot.MarkOverlayManager
 import com.glarry.filemanager.data.screenshot.ScreenshotAutoDeleteManager
 import com.glarry.filemanager.data.screenshot.ScreenshotMetadataStore
 import com.glarry.filemanager.data.screenshot.ScreenshotOcrIndexer
+import com.glarry.filemanager.data.screenshot.ScreenshotSearchDb
+import com.glarry.filemanager.data.screenshot.ScreenshotSearchHit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -510,49 +512,51 @@ fun PowerToolsScreen(
                 val queue by ScreenshotAutoDeleteManager.queue.collectAsState()
                 val pinned by ScreenshotMetadataStore.pinned.collectAsState()
                 val notes by ScreenshotMetadataStore.notes.collectAsState()
-                val ocrIndex by ScreenshotMetadataStore.ocrIndex.collectAsState()
                 val collections by ScreenshotMetadataStore.collections.collectAsState()
                 val isIndexing by ScreenshotOcrIndexer.isIndexing.collectAsState()
                 val indexDone by ScreenshotOcrIndexer.doneCount.collectAsState()
                 val indexTotal by ScreenshotOcrIndexer.totalCount.collectAsState()
-                var markFilter by remember { mutableStateOf("All") } // "All", "Pinned", "Notes", "Collections"
+                val indexedCount by ScreenshotOcrIndexer.indexedCount.collectAsState()
+                val indexError by ScreenshotOcrIndexer.lastError.collectAsState()
+
+                var markFilter by remember { mutableStateOf("Overview") } // "Overview", "Pinned", "Notes", "Collections"
                 var searchQuery by remember { mutableStateOf("") }
+                var searchHits by remember { mutableStateOf<List<ScreenshotSearchHit>>(emptyList()) }
+                val searchDb = remember { ScreenshotSearchDb.get(context) }
+
                 val allScreenshots = remember(queue.size, pinned.size, notes.size) {
                     ScreenshotAutoDeleteManager.listAllScreenshots(includeCollections = true)
                 }
                 val totalCount = allScreenshots.size
-                val unindexedCount = remember(allScreenshots, ocrIndex.size) {
-                    allScreenshots.count { it.absolutePath !in ocrIndex }
-                }
-                val qTrim = searchQuery.trim().lowercase()
-                val filteredRecent = remember(allScreenshots, markFilter, pinned, notes, ocrIndex, qTrim) {
-                    val base = when (markFilter) {
-                        "Pinned" -> allScreenshots.filter { it.absolutePath in pinned }
-                        "Notes" -> allScreenshots.filter { !notes[it.absolutePath].isNullOrBlank() }
-                        else -> allScreenshots
-                    }
-                    if (qTrim.isEmpty()) {
-                        base.take(30)
-                    } else {
-                        base.filter { f ->
-                            val path = f.absolutePath
-                            val ocr = ocrIndex[path].orEmpty().lowercase()
-                            val note = notes[path].orEmpty().lowercase()
-                            val name = f.name.lowercase()
-                            val folder = f.parentFile?.name.orEmpty().lowercase()
-                            val date = Formatters.formatDate(f.lastModified()).lowercase()
-                            ocr.contains(qTrim) || note.contains(qTrim) || name.contains(qTrim) ||
-                                folder.contains(qTrim) || date.contains(qTrim)
-                        }.take(80)
+                val remainingCount = (totalCount - indexedCount).coerceAtLeast(0)
+                val qTrim = searchQuery.trim()
+
+                // Keep indexed count synced and auto-index screenshots in background as soon as Snap opens
+                LaunchedEffect(totalCount) {
+                    withContext(Dispatchers.IO) {
+                        ScreenshotOcrIndexer.refreshIndexedCount(context)
+                        if (allScreenshots.isNotEmpty() && !ScreenshotOcrIndexer.isIndexing.value) {
+                            ScreenshotOcrIndexer.indexAllPending(context, allScreenshots)
+                        }
                     }
                 }
 
-                // Auto-start lightweight background indexing when user starts typing a search
-                LaunchedEffect(qTrim.length >= 2) {
-                    if (qTrim.length >= 2 && unindexedCount > 0 && !isIndexing) {
-                        withContext(Dispatchers.IO) {
-                            ScreenshotOcrIndexer.indexPending(context, allScreenshots, maxPerRun = 80)
+                // Instant SQLite search whenever query or newly indexed screenshots update
+                LaunchedEffect(qTrim, indexedCount, notes.size) {
+                    if (qTrim.isEmpty()) {
+                        searchHits = emptyList()
+                    } else {
+                        searchHits = withContext(Dispatchers.IO) {
+                            searchDb.search(qTrim, limit = 120)
                         }
+                    }
+                }
+
+                val filteredMetaFiles = remember(allScreenshots, markFilter, pinned, notes) {
+                    when (markFilter) {
+                        "Pinned" -> allScreenshots.filter { it.absolutePath in pinned }
+                        "Notes" -> allScreenshots.filter { !notes[it.absolutePath].isNullOrBlank() }
+                        else -> emptyList()
                     }
                 }
 
@@ -562,11 +566,11 @@ fun PowerToolsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     item(key = "snap_search_bar") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search inside screenshots, notes, date…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                placeholder = { Text("Search text in screenshots, UPI, OTP, notes…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(Icons.Rounded.Search, null, tint = TextSecondary) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
@@ -579,6 +583,29 @@ fun PowerToolsScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
+
+                            // Smart tag quick-search chips (just like Mark!)
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    "UPI" to "upi",
+                                    "OTP" to "otp",
+                                    "Bills" to "bill",
+                                    "Links" to "link",
+                                    "QR" to "qr",
+                                    "Email" to "email",
+                                    "Phone" to "phone"
+                                ).forEach { (label, query) ->
+                                    AssistChip(
+                                        onClick = { searchQuery = query },
+                                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                    )
+                                }
+                            }
+
+                            // Live OCR Index status bar
                             if (isIndexing) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -587,181 +614,247 @@ fun PowerToolsScreen(
                                 ) {
                                     LinearProgressIndicator(
                                         progress = { if (indexTotal == 0) 0f else indexDone.toFloat() / indexTotal.toFloat() },
-                                        modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(4.dp))
+                                        modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(4.dp))
                                     )
-                                    Text("Reading text $indexDone/$indexTotal", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    TextButton(onClick = { ScreenshotOcrIndexer.stop() }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                                        Text("Stop", style = MaterialTheme.typography.labelSmall)
-                                    }
+                                    Text(
+                                        "Indexing $indexedCount/$totalCount",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                    TextButton(
+                                        onClick = { ScreenshotOcrIndexer.stop() },
+                                        contentPadding = PaddingValues(horizontal = 6.dp)
+                                    ) { Text("Stop", style = MaterialTheme.typography.labelSmall) }
                                 }
-                            } else if (unindexedCount > 0 && markFilter != "Collections") {
+                            } else {
                                 Row(
                                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        "${ocrIndex.size}/$totalCount screenshots text-indexed",
+                                        if (remainingCount == 0 && totalCount > 0) "All $totalCount screenshots indexed offline"
+                                        else "$indexedCount / $totalCount screenshots indexed offline",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
+                                        color = if (remainingCount == 0 && totalCount > 0) SuccessGreen else TextSecondary
                                     )
-                                    TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    ScreenshotOcrIndexer.indexPending(context, allScreenshots, maxPerRun = 150)
+                                    if (remainingCount > 0) {
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        ScreenshotOcrIndexer.indexAllPending(context, allScreenshots)
+                                                    }
                                                 }
-                                            }
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Scan text ($unindexedCount left)", style = MaterialTheme.typography.labelSmall)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Index All", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
-                        }
-                    }
-                    item(key = "swipe_sort_card") {
-                        Card(
-                            Modifier.fillMaxWidth().clickable { showSwipeSort = true },
-                            colors = CardDefaults.cardColors(containerColor = AccentBlueSoft),
-                            border = BorderStroke(1.dp, BorderSubtle),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Row(
-                                Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(AccentBlue),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Rounded.Swipe, null, tint = PureWhite, modifier = Modifier.size(24.dp))
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "Swipe & Sort",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        "4-way swipe cleaner across $totalCount screenshot(s) — Delete, 45m, 2h, Keep + Undo",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                Icon(Icons.Rounded.ChevronRight, null, tint = AccentBlue)
+                            if (!indexError.isNullOrBlank()) {
+                                Text(
+                                    "OCR note: $indexError",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DangerRed,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
                             }
                         }
                     }
-                    item(key = "overlay_status_card") {
-                        Card(
-                            Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-                            border = BorderStroke(1.dp, BorderSubtle),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+
+                    // ---- SEARCH RESULTS MODE ----
+                    if (qTrim.isNotEmpty()) {
+                        item(key = "header_search_results") {
+                            Text(
+                                "Search Results (${searchHits.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (searchHits.isEmpty()) {
+                            item(key = "empty_search_hits") {
+                                Text(
+                                    if (isIndexing) "Still scanning your screenshots ($indexedCount/$totalCount)… matching results will appear live!"
+                                    else "No screenshots matched \"$qTrim\".",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(vertical = 14.dp)
+                                )
+                            }
+                        }
+                        items(searchHits, key = { "hit_${it.file.absolutePath}" }) { hit ->
+                            val f = hit.file
+                            val isPin = f.absolutePath in pinned
+                            Card(
+                                Modifier.fillMaxWidth().clickable {
+                                    if (!MarkOverlayManager.show(context, f)) {
+                                        context.startActivity(
+                                            android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
+                                        )
+                                    }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    AsyncImage(
+                                        model = f,
+                                        contentDescription = f.name,
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 62.dp, height = 82.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(BorderSubtle)
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isPin) {
+                                                Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                            }
+                                            Text(
+                                                Formatters.formatDate(f.lastModified()),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = TextPrimary
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                Formatters.formatFileSize(f.length()),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        if (!hit.snippet.isNullOrBlank()) {
+                                            Text(
+                                                hit.snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextPrimary,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        } else {
+                                            Text(
+                                                f.name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = TextTertiary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        // ---- CLEAN OVERVIEW MODE (NO "Recent Screenshots" clutter!) ----
+                        item(key = "swipe_sort_card") {
+                            Card(
+                                Modifier.fillMaxWidth().clickable { showSwipeSort = true },
+                                colors = CardDefaults.cardColors(containerColor = AccentBlueSoft),
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Row(
+                                    Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(AccentBlue),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Swipe, null, tint = PureWhite, modifier = Modifier.size(24.dp))
+                                    }
+                                    Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text("Instant Snap Popup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            "Real-time watcher opens the full Snap card (OCR, QR, PDF, Pin, Note, Collection, Vault).",
+                                            "Swipe & Sort",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            "4-way swipe cleaner across $totalCount screenshot(s) — Delete, 45m, 2h, Keep + Undo",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextSecondary
                                         )
                                     }
-                                    Switch(
-                                        checked = enabled,
-                                        onCheckedChange = { ScreenshotAutoDeleteManager.setEnabled(context, it) },
-                                        colors = glarrySwitchColors()
-                                    )
+                                    Icon(Icons.Rounded.ChevronRight, null, tint = AccentBlue)
                                 }
-                                Text(
-                                    if (canOverlay) "Popup status: Active (Display over other apps ON)"
-                                    else "Popup status: OFF — Tap \"Allow popup\" to enable floating card",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (canOverlay) SuccessGreen else DangerRed,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (!canOverlay) {
-                                        Button(
-                                            onClick = {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        android.content.Intent(
-                                                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                            Uri.parse("package:${context.packageName}")
-                                                        )
-                                                    )
-                                                }
-                                            },
-                                            colors = glarryPrimaryButtonColors()
-                                        ) { Text("Allow popup") }
-                                    }
-                                    OutlinedButton(onClick = {
-                                        val sample = ScreenshotAutoDeleteManager.listRecentScreenshots(1).firstOrNull()
-                                        if (sample != null && MarkOverlayManager.show(context, sample)) {
-                                            // Real TYPE_APPLICATION_OVERLAY popup opened!
-                                        } else {
-                                            context.startActivity(
-                                                android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                            }
+                        }
+                        item(key = "overlay_status_card") {
+                            Card(
+                                Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Instant Snap Popup", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Real-time watcher opens the full Snap card (OCR, QR, PDF, Pin, Note, Collection, Vault).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
                                             )
                                         }
-                                    }) { Text("Test Popup") }
+                                        Switch(
+                                            checked = enabled,
+                                            onCheckedChange = { ScreenshotAutoDeleteManager.setEnabled(context, it) },
+                                            colors = glarrySwitchColors()
+                                        )
+                                    }
+                                    Text(
+                                        if (canOverlay) "Popup status: Active (Display over other apps ON)"
+                                        else "Popup status: OFF — Tap \"Allow popup\" to enable floating card",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (canOverlay) SuccessGreen else DangerRed,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (!canOverlay) {
+                                            Button(
+                                                onClick = {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            android.content.Intent(
+                                                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                                Uri.parse("package:${context.packageName}")
+                                                            )
+                                                        )
+                                                    }
+                                                },
+                                                colors = glarryPrimaryButtonColors()
+                                            ) { Text("Allow popup") }
+                                        }
+                                        OutlinedButton(onClick = {
+                                            val sample = ScreenshotAutoDeleteManager.listRecentScreenshots(1).firstOrNull()
+                                            if (sample != null && MarkOverlayManager.show(context, sample)) {
+                                                // Real TYPE_APPLICATION_OVERLAY popup opened!
+                                            } else {
+                                                context.startActivity(
+                                                    android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                )
+                                            }
+                                        }) { Text("Test Popup") }
+                                    }
                                 }
                             }
                         }
-                    }
-                    item(key = "mark_filter_chips") {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            listOf("All", "Pinned", "Notes", "Collections").forEach { chip ->
-                                val countSuffix = when (chip) {
-                                    "Pinned" -> if (pinned.isNotEmpty()) " (${pinned.size})" else ""
-                                    "Notes" -> if (notes.isNotEmpty()) " (${notes.size})" else ""
-                                    "Collections" -> " (${collections.size})"
-                                    else -> ""
-                                }
-                                FilterChip(
-                                    selected = markFilter == chip,
-                                    onClick = { markFilter = chip },
-                                    label = { Text("$chip$countSuffix") }
-                                )
-                            }
-                        }
-                    }
-                    if (markFilter == "Collections") {
-                        item(key = "new_collection_btn") {
-                            OutlinedButton(
-                                onClick = { showNewCollectionDialog = true },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("New Collection")
-                            }
-                        }
-                        items(collections, key = { "col_$it" }) { name ->
-                            val dir = File(ScreenshotMetadataStore.collectionsRoot(), name)
-                            val count = dir.listFiles()?.count { it.isFile } ?: 0
-                            ToolActionCard(
-                                icon = Icons.Rounded.CollectionsBookmark,
-                                title = name,
-                                subtitle = "$count screenshot(s) • Pictures/Screenshots/Collections/$name"
-                            ) {
-                                dir.mkdirs()
-                                onOpenFolder(dir)
-                            }
-                        }
-                    } else {
-                        if (queue.isNotEmpty() && markFilter == "All") {
+
+                        if (queue.isNotEmpty()) {
                             item(key = "header_queue") { Text("Scheduled for Auto-Delete (${queue.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
                             items(queue, key = { "q_${it.path}" }) { item ->
                                 val minsLeft = ((item.deleteAtMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
@@ -783,106 +876,90 @@ fun PowerToolsScreen(
                                 }
                             }
                         }
-                        item(key = "header_recent") {
-                            Text(
-                                when {
-                                    qTrim.isNotEmpty() -> "Search Results (${filteredRecent.size})"
-                                    markFilter == "Pinned" -> "Pinned Screenshots (${filteredRecent.size})"
-                                    markFilter == "Notes" -> "Screenshots with Notes (${filteredRecent.size})"
-                                    else -> "Recent Screenshots"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        if (filteredRecent.isEmpty()) {
-                            item(key = "empty_recent") {
-                                Text(
-                                    if (qTrim.isNotEmpty())
-                                        "No screenshots matched \"$searchQuery\" yet.${if (unindexedCount > 0) " Tap \"Scan text\" above so Snap can read text inside your screenshots." else ""}"
-                                    else
-                                        "No screenshots match \"$markFilter\" yet. Tap any screenshot's Popup button to Pin or add a Note.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
-                            }
-                        }
-                        items(filteredRecent, key = { "r_${it.absolutePath}" }) { f ->
-                            val isPin = f.absolutePath in pinned
-                            val note = notes[f.absolutePath]
-                            val ocrText = ocrIndex[f.absolutePath].orEmpty()
-                            val matchSnippet = remember(qTrim, ocrText) {
-                                if (qTrim.isEmpty() || ocrText.isBlank()) null
-                                else {
-                                    val idx = ocrText.lowercase().indexOf(qTrim)
-                                    if (idx >= 0) {
-                                        val start = (idx - 28).coerceAtLeast(0)
-                                        val end = (idx + qTrim.length + 52).coerceAtMost(ocrText.length)
-                                        ocrText.substring(start, end).replace('\n', ' ').trim()
-                                    } else null
+
+                        item(key = "mark_filter_chips") {
+                            Row(
+                                Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf("Collections", "Pinned", "Notes").forEach { chip ->
+                                    val countSuffix = when (chip) {
+                                        "Pinned" -> if (pinned.isNotEmpty()) " (${pinned.size})" else ""
+                                        "Notes" -> if (notes.isNotEmpty()) " (${notes.size})" else ""
+                                        "Collections" -> " (${collections.size})"
+                                        else -> ""
+                                    }
+                                    FilterChip(
+                                        selected = markFilter == chip,
+                                        onClick = { markFilter = if (markFilter == chip) "Overview" else chip },
+                                        label = { Text("$chip$countSuffix") }
+                                    )
                                 }
                             }
-                            Card(
-                                Modifier.fillMaxWidth().clickable { MarkOverlayManager.show(context, f) },
-                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        }
+
+                        if (markFilter == "Collections") {
+                            item(key = "new_collection_btn") {
+                                OutlinedButton(
+                                    onClick = { showNewCollectionDialog = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("New Collection")
+                                }
+                            }
+                            items(collections, key = { "col_$it" }) { name ->
+                                val dir = File(ScreenshotMetadataStore.collectionsRoot(), name)
+                                val count = dir.listFiles()?.count { it.isFile } ?: 0
+                                ToolActionCard(
+                                    icon = Icons.Rounded.CollectionsBookmark,
+                                    title = name,
+                                    subtitle = "$count screenshot(s) • Pictures/Screenshots/Collections/$name"
+                                ) {
+                                    dir.mkdirs()
+                                    onOpenFolder(dir)
+                                }
+                            }
+                        } else if (markFilter == "Pinned" || markFilter == "Notes") {
+                            if (filteredMetaFiles.isEmpty()) {
+                                item(key = "empty_meta") {
+                                    Text(
+                                        "No screenshots in \"$markFilter\" yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                            items(filteredMetaFiles, key = { "m_${it.absolutePath}" }) { f ->
+                                val note = notes[f.absolutePath]
+                                Card(
+                                    Modifier.fillMaxWidth().clickable {
+                                        if (!MarkOverlayManager.show(context, f)) {
+                                            context.startActivity(
+                                                android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                    .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
+                                            )
+                                        }
+                                    },
+                                    colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         AsyncImage(
                                             model = f,
                                             contentDescription = f.name,
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(width = 52.dp, height = 68.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(BorderSubtle)
+                                            modifier = Modifier.size(width = 52.dp, height = 68.dp).clip(RoundedCornerShape(8.dp)).background(BorderSubtle)
                                         )
                                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (isPin) {
-                                                    Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(15.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                }
-                                                Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                            }
-                                            Text("${Formatters.formatFileSize(f.length())} • ${Formatters.formatDate(f.lastModified())}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                            Text(Formatters.formatDate(f.lastModified()), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                             if (!note.isNullOrBlank()) {
                                                 Text("Note: $note", style = MaterialTheme.typography.bodySmall, color = AccentBlue, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                             }
-                                            if (!matchSnippet.isNullOrBlank()) {
-                                                Text("“$matchSnippet”", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            }
+                                            Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                         }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                        OutlinedButton(onClick = {
-                                            if (!MarkOverlayManager.show(context, f)) {
-                                                context.startActivity(
-                                                    android.content.Intent(context, ScreenshotPopupActivity::class.java)
-                                                        .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
-                                                )
-                                            }
-                                        }) { Text("Popup") }
-                                        OutlinedButton(onClick = {
-                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 45)
-                                            Toast.makeText(context, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
-                                        }) { Text("45m") }
-                                        OutlinedButton(onClick = {
-                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 120)
-                                            Toast.makeText(context, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
-                                        }) { Text("2h") }
-                                        OutlinedButton(onClick = {
-                                            ScreenshotAutoDeleteManager.scheduleDelete(context, f, 4320)
-                                            Toast.makeText(context, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
-                                        }) { Text("3d") }
-                                        OutlinedButton(onClick = {
-                                            scope.launch {
-                                                val res = withContext(Dispatchers.IO) { FastVault.moveToVault(context, f) }
-                                                snackbar.showSnackbar(res.fold({ "Moved to Private Vault!" }, { "Failed: ${it.message}" }))
-                                            }
-                                        }) { Text("Vault") }
                                     }
                                 }
                             }

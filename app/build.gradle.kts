@@ -187,8 +187,8 @@ dependencies {
     implementation("org.tukaani:xz:1.10")
     implementation("com.github.junrar:junrar:7.5.5")
 
-    // Screenshot OCR (unbundled Play Services ML Kit) & QR/Barcode scanner (pure Java ZXing)
-    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // Screenshot OCR (bundled ML Kit Latin model — instant 100% offline search!) & QR/Barcode scanner (ZXing)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.zxing:core:3.5.3")
 
     // Encrypted Storage for tokens and credentials
