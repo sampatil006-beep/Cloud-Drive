@@ -46,6 +46,10 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        // Keep bundled offline AI models (OCR + Image Labeling) compact for modern Android phones.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -187,8 +191,9 @@ dependencies {
     implementation("org.tukaani:xz:1.10")
     implementation("com.github.junrar:junrar:7.5.5")
 
-    // Screenshot OCR (bundled ML Kit Latin model — instant 100% offline search!) & QR/Barcode scanner (ZXing)
+    // Screenshot OCR + AI Image Labeling (bundled ML Kit — 100% offline visual & text search!) + QR (ZXing)
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation("com.google.zxing:core:3.5.3")
 
     // Encrypted Storage for tokens and credentials

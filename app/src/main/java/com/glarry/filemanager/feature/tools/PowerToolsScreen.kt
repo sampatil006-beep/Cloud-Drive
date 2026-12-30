@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -518,6 +519,7 @@ fun PowerToolsScreen(
                 val indexTotal by ScreenshotOcrIndexer.totalCount.collectAsState()
                 val indexedCount by ScreenshotOcrIndexer.indexedCount.collectAsState()
                 val indexError by ScreenshotOcrIndexer.lastError.collectAsState()
+                val topLabels by ScreenshotOcrIndexer.topLabels.collectAsState()
 
                 var markFilter by remember { mutableStateOf("Overview") } // "Overview", "Pinned", "Notes", "Collections"
                 var searchQuery by remember { mutableStateOf("") }
@@ -584,22 +586,34 @@ fun PowerToolsScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
 
-                            // Smart tag quick-search chips (just like Mark!)
+                            // Smart AI + Category quick-search chips (just like Mark!)
                             Row(
                                 Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf(
-                                    "UPI" to "upi",
-                                    "OTP" to "otp",
+                                val smartChips = listOf(
+                                    "Chats" to "chats",
+                                    "Games" to "games",
+                                    "Payments" to "upi",
                                     "Bills" to "bill",
+                                    "Food" to "food",
+                                    "OTP" to "otp",
+                                    "Settings" to "settings",
+                                    "Code" to "code",
                                     "Links" to "link",
-                                    "QR" to "qr",
-                                    "Email" to "email",
-                                    "Phone" to "phone"
-                                ).forEach { (label, query) ->
-                                    AssistChip(
-                                        onClick = { searchQuery = query },
+                                    "QR" to "qr"
+                                )
+                                val mergedChips = (smartChips + topLabels
+                                    .filter { lbl -> smartChips.none { it.first.equals(lbl, true) } }
+                                    .map { it to it.lowercase() })
+                                mergedChips.forEach { (label, query) ->
+                                    val selected = qTrim.equals(query, true)
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { searchQuery = if (selected) "" else query },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(15.dp))
+                                        },
                                         label = { Text(label, style = MaterialTheme.typography.labelMedium) }
                                     )
                                 }
@@ -667,14 +681,29 @@ fun PowerToolsScreen(
                         }
                     }
 
-                    // ---- SEARCH RESULTS MODE ----
+                    // ---- SEARCH RESULTS MODE (Mark-style clean 3-column visual grid!) ----
                     if (qTrim.isNotEmpty()) {
                         item(key = "header_search_results") {
-                            Text(
-                                "Search Results (${searchHits.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${searchHits.size} screenshot${if (searchHits.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                val appGroupedCount = searchHits.count { it.matchedViaAppGroup }
+                                if (appGroupedCount > 0) {
+                                    Text(
+                                        "includes $appGroupedCount from same app",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextTertiary
+                                    )
+                                }
+                            }
                         }
                         if (searchHits.isEmpty()) {
                             item(key = "empty_search_hits") {
@@ -687,73 +716,56 @@ fun PowerToolsScreen(
                                 )
                             }
                         }
-                        items(searchHits, key = { "hit_${it.file.absolutePath}" }) { hit ->
-                            val f = hit.file
-                            val isPin = f.absolutePath in pinned
-                            Card(
-                                Modifier.fillMaxWidth().clickable {
-                                    if (!MarkOverlayManager.show(context, f)) {
-                                        context.startActivity(
-                                            android.content.Intent(context, ScreenshotPopupActivity::class.java)
-                                                .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
-                                        )
-                                    }
-                                },
-                                colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
-                                shape = RoundedCornerShape(12.dp)
+                        val chunkedHits = searchHits.chunked(3)
+                        items(
+                            count = chunkedHits.size,
+                            key = { rowIdx -> "grid_${rowIdx}_${chunkedHits[rowIdx].firstOrNull()?.file?.absolutePath}" }
+                        ) { rowIdx ->
+                            val rowItems = chunkedHits[rowIdx]
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = f,
-                                        contentDescription = f.name,
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                rowItems.forEach { hit ->
+                                    val f = hit.file
+                                    Box(
                                         modifier = Modifier
-                                            .size(width = 62.dp, height = 82.dp)
+                                            .weight(1f)
+                                            .aspectRatio(0.68f)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(BorderSubtle)
-                                    )
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (isPin) {
-                                                Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(14.dp))
-                                                Spacer(Modifier.width(4.dp))
+                                            .background(SurfaceVariant)
+                                            .clickable {
+                                                if (!MarkOverlayManager.show(context, f)) {
+                                                    context.startActivity(
+                                                        android.content.Intent(context, ScreenshotPopupActivity::class.java)
+                                                            .putExtra(ScreenshotPopupActivity.EXTRA_PATH, f.absolutePath)
+                                                    )
+                                                }
                                             }
-                                            Text(
-                                                Formatters.formatDate(f.lastModified()),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = TextPrimary
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                Formatters.formatFileSize(f.length()),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
-                                            )
-                                        }
-                                        if (!hit.snippet.isNullOrBlank()) {
-                                            Text(
-                                                hit.snippet,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextPrimary,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        } else {
-                                            Text(
-                                                f.name,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                    ) {
+                                        AsyncImage(
+                                            model = f,
+                                            contentDescription = f.name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (f.absolutePath in pinned) {
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(5.dp)
+                                                    .size(20.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(PureWhite.copy(alpha = 0.85f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(12.dp))
+                                            }
                                         }
                                     }
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = TextTertiary, modifier = Modifier.size(18.dp))
+                                }
+                                repeat(3 - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
                                 }
                             }
                         }

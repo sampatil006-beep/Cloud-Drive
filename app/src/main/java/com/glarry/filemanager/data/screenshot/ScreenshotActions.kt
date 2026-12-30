@@ -13,6 +13,8 @@ import android.graphics.pdf.PdfDocument
 import android.media.MediaScannerConnection
 import android.os.Environment
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.label.ImageLabeling
+import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.zxing.BinaryBitmap
@@ -350,6 +352,9 @@ object ScreenshotOcrIndexer {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _topLabels = MutableStateFlow<List<String>>(emptyList())
+    val topLabels: StateFlow<List<String>> = _topLabels.asStateFlow()
+
     @Volatile
     private var cancelRequested = false
 
@@ -358,21 +363,45 @@ object ScreenshotOcrIndexer {
     }
 
     fun refreshIndexedCount(context: Context) {
-        runCatching { _indexedCount.value = ScreenshotSearchDb.get(context).countIndexed() }
+        runCatching {
+            val db = ScreenshotSearchDb.get(context)
+            _indexedCount.value = db.countIndexed()
+            _topLabels.value = db.getTopVisualLabels(8)
+        }
     }
 
-    /** Immediately indexes one newly captured screenshot (called from ScreenshotWatcherService). */
+    /** Immediately indexes one newly captured screenshot with BOTH OCR text + AI visual labels. */
     fun indexSingle(context: Context, file: File) {
         if (!file.isFile) return
         val app = context.applicationContext
         ScreenshotMetadataStore.ensureLoaded(app)
-        ScreenshotTools.extractTextOcr(file) { res ->
-            val extracted = res.getOrDefault("")
+        val bmp = ScreenshotTools.decodeForProcessing(file, 1400) ?: return
+        val image = InputImage.fromBitmap(bmp, 0)
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val labeler = ImageLabeling.getClient(
+            ImageLabelerOptions.Builder().setConfidenceThreshold(0.45f).build()
+        )
+        var ocrDone = false
+        var labelDone = false
+        var ocrText = ""
+        var labelText = ""
+        fun finishIfReady() {
+            if (!ocrDone || !labelDone) return
+            if (!bmp.isRecycled) bmp.recycle()
+            runCatching { recognizer.close() }
+            runCatching { labeler.close() }
             runCatching {
-                ScreenshotSearchDb.get(app).upsert(file, extracted, ScreenshotMetadataStore.getNote(app, file.absolutePath))
-                _indexedCount.value = ScreenshotSearchDb.get(app).countIndexed()
+                val db = ScreenshotSearchDb.get(app)
+                db.upsert(file, ocrText, ScreenshotMetadataStore.getNote(app, file.absolutePath), labelText)
+                _indexedCount.value = db.countIndexed()
             }
         }
+        recognizer.process(image)
+            .addOnSuccessListener { ocrText = it.text.orEmpty() }
+            .addOnCompleteListener { ocrDone = true; finishIfReady() }
+        labeler.process(image)
+            .addOnSuccessListener { labels -> labelText = labels.joinToString("|") { it.text } }
+            .addOnCompleteListener { labelDone = true; finishIfReady() }
     }
 
     suspend fun indexAllPending(context: Context, files: List<File>) {
@@ -381,7 +410,7 @@ object ScreenshotOcrIndexer {
         ScreenshotMetadataStore.ensureLoaded(app)
         val db = ScreenshotSearchDb.get(app)
 
-        // One-time cleanup of deleted screenshots from index
+        // Cleanup deleted screenshots from index
         val existingSet = files.mapTo(HashSet(files.size)) { it.absolutePath }
         runCatching { db.pruneMissing(existingSet) }
 
@@ -392,6 +421,7 @@ object ScreenshotOcrIndexer {
             sig == null || sig.first != f.lastModified() || sig.second != f.length()
         }
         _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(0)
+        _topLabels.value = runCatching { db.getTopVisualLabels(8) }.getOrDefault(emptyList())
         if (pending.isEmpty()) return
 
         cancelRequested = false
@@ -401,15 +431,22 @@ object ScreenshotOcrIndexer {
         _totalCount.value = pending.size
 
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val labeler = ImageLabeling.getClient(
+            ImageLabelerOptions.Builder().setConfidenceThreshold(0.45f).build()
+        )
         try {
             val notesSnapshot = ScreenshotMetadataStore.notes.value
             for ((idx, file) in pending.withIndex()) {
                 if (cancelRequested) break
-                val bmp = ScreenshotTools.decodeForProcessing(file, 1500)
-                val pair: Pair<String?, String?> = if (bmp != null) {
+                val bmp = ScreenshotTools.decodeForProcessing(file, 1400)
+                var ocrText: String? = ""
+                var labelText = ""
+                var errMsg: String? = null
+                if (bmp != null) {
                     try {
-                        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-                            recognizer.process(InputImage.fromBitmap(bmp, 0))
+                        val image = InputImage.fromBitmap(bmp, 0)
+                        val ocrPair = kotlinx.coroutines.suspendCancellableCoroutine<Pair<String?, String?>> { cont ->
+                            recognizer.process(image)
                                 .addOnSuccessListener { res ->
                                     if (cont.isActive) cont.resume(res.text.orEmpty() to null) {}
                                 }
@@ -417,17 +454,31 @@ object ScreenshotOcrIndexer {
                                     if (cont.isActive) cont.resume(null to (err.message ?: "OCR error")) {}
                                 }
                         }
+                        ocrText = ocrPair.first
+                        errMsg = ocrPair.second
+                        labelText = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                            labeler.process(image)
+                                .addOnSuccessListener { labels ->
+                                    val joined = labels.joinToString("|") { it.text }
+                                    if (cont.isActive) cont.resume(joined) {}
+                                }
+                                .addOnFailureListener {
+                                    if (cont.isActive) cont.resume("") {}
+                                }
+                        }
                     } finally {
                         if (!bmp.isRecycled) bmp.recycle()
                     }
-                } else "" to null
+                }
 
-                val (extracted, errMsg) = pair
-                if (extracted != null) {
+                if (ocrText != null || labelText.isNotEmpty()) {
                     runCatching {
-                        db.upsert(file, extracted, notesSnapshot[file.absolutePath].orEmpty())
+                        db.upsert(file, ocrText.orEmpty(), notesSnapshot[file.absolutePath].orEmpty(), labelText)
                     }
                     _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(_indexedCount.value)
+                    if (idx % 12 == 0) {
+                        _topLabels.value = runCatching { db.getTopVisualLabels(8) }.getOrDefault(_topLabels.value)
+                    }
                 } else if (errMsg != null) {
                     _lastError.value = errMsg
                 }
@@ -435,7 +486,9 @@ object ScreenshotOcrIndexer {
             }
         } finally {
             runCatching { recognizer.close() }
+            runCatching { labeler.close() }
             _indexedCount.value = runCatching { db.countIndexed() }.getOrDefault(_indexedCount.value)
+            _topLabels.value = runCatching { db.getTopVisualLabels(8) }.getOrDefault(_topLabels.value)
             _isIndexing.value = false
         }
     }
