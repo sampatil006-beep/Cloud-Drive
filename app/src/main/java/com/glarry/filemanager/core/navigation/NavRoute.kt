@@ -36,7 +36,5 @@ enum class BottomNavItem(
     HOME(NavRoute.Home.route, "Home", Icons.Rounded.Home),
     GALLERY(NavRoute.Gallery.route, "Gallery", Icons.Rounded.PhotoLibrary),
     FILES(NavRoute.Files.route, "Files", Icons.Rounded.Folder),
-    DRIVES(NavRoute.Drives.route, "Drives", Icons.Rounded.Cloud),
-    PROJECTS(NavRoute.Projects.route, "Projects", Icons.Rounded.Code),
-    SETTINGS(NavRoute.Settings.route, "Settings", Icons.Rounded.Settings)
+    DRIVES(NavRoute.Drives.route, "Drives", Icons.Rounded.Cloud)
 }

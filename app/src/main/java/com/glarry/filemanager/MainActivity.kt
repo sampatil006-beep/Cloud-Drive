@@ -157,6 +157,7 @@ private const val OVERLAY_FREE_UP_SPACE = "free_up_space"
 private const val OVERLAY_UNIFIED_SEARCH = "unified_search"
 private const val OVERLAY_VAULT = "vault"
 private const val OVERLAY_POWER_TOOLS = "power_tools"
+private const val OVERLAY_SETTINGS = "settings"
 
 @Composable
 fun MainAppScreen() {
@@ -494,7 +495,8 @@ fun MainAppScreen() {
                             onOpenFreeUpSpace = { utilityOverlay = OVERLAY_FREE_UP_SPACE },
                             onOpenVault = { utilityOverlay = OVERLAY_VAULT },
                             onOpenTrash = { utilityOverlay = OVERLAY_TRASH },
-                            onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE }
+                            onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE },
+                            onOpenSettings = { utilityOverlay = OVERLAY_SETTINGS }
                         )
 
                         NavRoute.Gallery.route -> GalleryScreen(
@@ -618,6 +620,20 @@ fun MainAppScreen() {
                                 currentRoute = NavRoute.Files.route
                             }
                         )
+                        OVERLAY_SETTINGS -> {
+                            val settingsVm: SettingsViewModel = viewModel()
+                            SettingsScreen(
+                                viewModel = settingsVm,
+                                onBack = { utilityOverlay = null },
+                                onOpenTransfers = { utilityOverlay = OVERLAY_TRANSFERS },
+                                onOpenTrash = { utilityOverlay = OVERLAY_TRASH },
+                                onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE },
+                                onOpenFreeUpSpace = { utilityOverlay = OVERLAY_FREE_UP_SPACE },
+                                onOpenUnifiedSearch = { utilityOverlay = OVERLAY_UNIFIED_SEARCH },
+                                onOpenVault = { utilityOverlay = OVERLAY_VAULT },
+                                onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS }
+                            )
+                        }
                     }
                 }
             }

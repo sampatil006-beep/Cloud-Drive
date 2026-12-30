@@ -54,7 +54,8 @@ fun HomeScreen(
     onOpenFreeUpSpace: () -> Unit = {},
     onOpenVault: () -> Unit = {},
     onOpenTrash: () -> Unit = {},
-    onOpenAutoMove: () -> Unit = {}
+    onOpenAutoMove: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.loadData() }
@@ -76,11 +77,11 @@ fun HomeScreen(
                     letterSpacing = 0.5.sp,
                     modifier = Modifier.weight(1f)
                 )
-                // 3 crisp HarmonyOS-style soft elevated circular buttons
+                // 3 clean soft elevated circular buttons: Search, Tools, Settings
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TopCircleAction(Icons.Rounded.Search, "Search", onOpenUnifiedSearch)
-                    TopCircleAction(Icons.Rounded.CleaningServices, "Free Up Space", onOpenFreeUpSpace)
                     TopCircleAction(Icons.Rounded.GridView, "Power Tools", onOpenPowerTools)
+                    TopCircleAction(Icons.Rounded.Settings, "Settings", onOpenSettings)
                 }
             }
         }
@@ -94,51 +95,59 @@ fun HomeScreen(
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Horizontal Category Quick-Tiles Strip
-            val categories = remember {
-                listOf(
-                    Triple(Icons.Rounded.Image, "Images", Color(0xFF4CAF50)) to { onNavigateCategory(FileCategory.IMAGES) },
-                    Triple(Icons.Rounded.Videocam, "Videos", Color(0xFFFF8F00)) to { onNavigateCategory(FileCategory.VIDEOS) },
-                    Triple(Icons.Rounded.Description, "Docs", Color(0xFF2196F3)) to { onNavigateCategory(FileCategory.DOCUMENTS) },
-                    Triple(Icons.Rounded.MusicNote, "Audio", Color(0xFFE91E63)) to { onNavigateCategory(FileCategory.AUDIO) },
-                    Triple(Icons.Rounded.Android, "Apps", Color(0xFF009688)) to { onNavigateCategory(FileCategory.APK) },
-                    Triple(Icons.Rounded.Archive, "Archives", Color(0xFFF57C00)) to { onNavigateCategory(FileCategory.ARCHIVES) },
-                    Triple(Icons.Rounded.Code, "Code", Color(0xFF00ACC1)) to { onNavigateProjects() }
-                )
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Fixed 2-row Category Grid (4 per row — zero horizontal scrolling!)
+            val rowOne = listOf(
+                Triple(Icons.Rounded.Image, "Images", Color(0xFF4CAF50)) to { onNavigateCategory(FileCategory.IMAGES) },
+                Triple(Icons.Rounded.Videocam, "Videos", Color(0xFFFF8F00)) to { onNavigateCategory(FileCategory.VIDEOS) },
+                Triple(Icons.Rounded.Description, "Docs", Color(0xFF2196F3)) to { onNavigateCategory(FileCategory.DOCUMENTS) },
+                Triple(Icons.Rounded.MusicNote, "Audio", Color(0xFFE91E63)) to { onNavigateCategory(FileCategory.AUDIO) }
+            )
+            val rowTwo = listOf(
+                Triple(Icons.Rounded.Android, "Apps", Color(0xFF009688)) to { onNavigateCategory(FileCategory.APK) },
+                Triple(Icons.Rounded.Archive, "Archives", Color(0xFFF57C00)) to { onNavigateCategory(FileCategory.ARCHIVES) },
+                Triple(Icons.Rounded.ArrowDownward, "Downloads", Color(0xFF2563EB)) to { onNavigateDownloads() },
+                Triple(Icons.Rounded.Folder, "Browse", Color(0xFFF59E0B)) to { onNavigateFiles() }
+            )
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(categories) { idx, (meta, action) ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = SurfaceVariant,
-                        border = BorderStroke(1.dp, BorderSubtle),
-                        modifier = Modifier
-                            .width(80.dp)
-                            .staggeredAppear(idx, 30L)
-                            .bounceClick(onClick = action)
+                listOf(rowOne, rowTwo).forEachIndexed { rowIdx, row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 13.dp, horizontal = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Icon(
-                                imageVector = meta.first,
-                                contentDescription = meta.second,
-                                tint = meta.third,
-                                modifier = Modifier.size(28.dp)
-                            )
-                            Text(
-                                text = meta.second,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        row.forEachIndexed { colIdx, (meta, action) ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = SurfaceVariant,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .staggeredAppear(rowIdx * 4 + colIdx, 28L)
+                                    .bounceClick(onClick = action)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 13.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = meta.first,
+                                        contentDescription = meta.second,
+                                        tint = meta.third,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                    Text(
+                                        text = meta.second,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -247,13 +256,6 @@ fun HomeScreen(
                             badgeColor = Color(0xFF7C3AED),
                             title = "Free Up Space",
                             onClick = onOpenFreeUpSpace
-                        )
-                        RowDivider()
-                        GroupedRow(
-                            icon = Icons.Rounded.Code,
-                            badgeColor = Color(0xFF0891B2),
-                            title = "Projects",
-                            onClick = onNavigateProjects
                         )
                         RowDivider()
                         GroupedRow(
