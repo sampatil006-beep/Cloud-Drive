@@ -37,6 +37,7 @@ object ScreenshotMetadataStore {
     private const val KEY_PINNED = "pinned_paths"
     private const val KEY_NOTES = "notes_json"
     private const val KEY_COLLECTIONS = "collections_json"
+    private const val KEY_OCR = "ocr_index_json"
 
     private val defaultCollections = listOf("Receipts", "Chats", "Work", "IDs", "Memes")
 
@@ -45,6 +46,9 @@ object ScreenshotMetadataStore {
 
     private val _notes = MutableStateFlow<Map<String, String>>(emptyMap())
     val notes: StateFlow<Map<String, String>> = _notes.asStateFlow()
+
+    private val _ocrIndex = MutableStateFlow<Map<String, String>>(emptyMap())
+    val ocrIndex: StateFlow<Map<String, String>> = _ocrIndex.asStateFlow()
 
     private val _collections = MutableStateFlow(defaultCollections)
     val collections: StateFlow<List<String>> = _collections.asStateFlow()
@@ -63,6 +67,14 @@ object ScreenshotMetadataStore {
                     obj.keys().forEach { k ->
                         val v = obj.optString(k, "")
                         if (v.isNotBlank()) put(k, v)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+            _ocrIndex.value = runCatching {
+                val obj = JSONObject(prefs.getString(KEY_OCR, "{}") ?: "{}")
+                buildMap {
+                    obj.keys().forEach { k ->
+                        put(k, obj.optString(k, ""))
                     }
                 }
             }.getOrDefault(emptyMap())
@@ -126,6 +138,19 @@ object ScreenshotMetadataStore {
             .edit().putString(KEY_NOTES, obj.toString()).apply()
     }
 
+    /** Stores extracted OCR text (even empty string so already-scanned screenshots aren't re-scanned). */
+    fun setOcrText(context: Context, path: String, extracted: String) {
+        ensureLoaded(context)
+        val clean = extracted.trim().take(1200)
+        val updated = _ocrIndex.value.toMutableMap()
+        updated[path] = clean
+        _ocrIndex.value = updated
+        val obj = JSONObject()
+        updated.forEach { (k, v) -> obj.put(k, v) }
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_OCR, obj.toString()).apply()
+    }
+
     fun createCollection(context: Context, rawName: String): String? {
         ensureLoaded(context)
         val clean = rawName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "").take(32)
@@ -171,6 +196,9 @@ object ScreenshotMetadataStore {
         _notes.value[oldPath]?.let { existingNote ->
             setNote(context, oldPath, "")
             setNote(context, newPath, existingNote)
+        }
+        _ocrIndex.value[oldPath]?.let { existingOcr ->
+            setOcrText(context, newPath, existingOcr)
         }
         ScreenshotAutoDeleteManager.keep(context, oldPath)
         MediaScannerConnection.scanFile(context, arrayOf(oldPath, newPath), null, null)
@@ -288,6 +316,70 @@ object ScreenshotTools {
         } finally {
             doc.close()
             if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+}
+
+/**
+ * Background OCR indexer that extracts text from screenshots using Play Services ML Kit
+ * and caches it in [ScreenshotMetadataStore] so Snap Search finds screenshots by their content.
+ */
+object ScreenshotOcrIndexer {
+    private val _isIndexing = MutableStateFlow(false)
+    val isIndexing: StateFlow<Boolean> = _isIndexing.asStateFlow()
+
+    private val _doneCount = MutableStateFlow(0)
+    val doneCount: StateFlow<Int> = _doneCount.asStateFlow()
+
+    private val _totalCount = MutableStateFlow(0)
+    val totalCount: StateFlow<Int> = _totalCount.asStateFlow()
+
+    @Volatile
+    private var cancelRequested = false
+
+    fun stop() {
+        cancelRequested = true
+    }
+
+    suspend fun indexPending(context: Context, files: List<File>, maxPerRun: Int = 120) {
+        if (_isIndexing.value) return
+        val app = context.applicationContext
+        ScreenshotMetadataStore.ensureLoaded(app)
+        val already = ScreenshotMetadataStore.ocrIndex.value.keys
+        val pending = files.filter { it.isFile && it.absolutePath !in already }.take(maxPerRun)
+        if (pending.isEmpty()) return
+
+        cancelRequested = false
+        _isIndexing.value = true
+        _doneCount.value = 0
+        _totalCount.value = pending.size
+        try {
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            for ((idx, file) in pending.withIndex()) {
+                if (cancelRequested) break
+                val bmp = ScreenshotTools.decodeForProcessing(file, 1400)
+                val extracted = if (bmp != null) {
+                    try {
+                        kotlinx.coroutines.suspendCancellableCoroutine<String?> { cont ->
+                            recognizer.process(InputImage.fromBitmap(bmp, 0))
+                                .addOnSuccessListener { res ->
+                                    if (cont.isActive) cont.resume(res.text.orEmpty()) {}
+                                }
+                                .addOnFailureListener {
+                                    if (cont.isActive) cont.resume(null) {}
+                                }
+                        }
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                } else ""
+                if (extracted != null) {
+                    ScreenshotMetadataStore.setOcrText(app, file.absolutePath, extracted)
+                }
+                _doneCount.value = idx + 1
+            }
+        } finally {
+            _isIndexing.value = false
         }
     }
 }

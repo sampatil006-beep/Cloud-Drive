@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.glarry.filemanager.GlarryApp
 import com.glarry.filemanager.core.common.FileActions
 import com.glarry.filemanager.core.common.Formatters
@@ -54,6 +55,7 @@ import com.glarry.filemanager.data.drive.ScheduledTrashPurgeWorker
 import com.glarry.filemanager.data.screenshot.MarkOverlayManager
 import com.glarry.filemanager.data.screenshot.ScreenshotAutoDeleteManager
 import com.glarry.filemanager.data.screenshot.ScreenshotMetadataStore
+import com.glarry.filemanager.data.screenshot.ScreenshotOcrIndexer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -508,17 +510,49 @@ fun PowerToolsScreen(
                 val queue by ScreenshotAutoDeleteManager.queue.collectAsState()
                 val pinned by ScreenshotMetadataStore.pinned.collectAsState()
                 val notes by ScreenshotMetadataStore.notes.collectAsState()
+                val ocrIndex by ScreenshotMetadataStore.ocrIndex.collectAsState()
                 val collections by ScreenshotMetadataStore.collections.collectAsState()
+                val isIndexing by ScreenshotOcrIndexer.isIndexing.collectAsState()
+                val indexDone by ScreenshotOcrIndexer.doneCount.collectAsState()
+                val indexTotal by ScreenshotOcrIndexer.totalCount.collectAsState()
                 var markFilter by remember { mutableStateOf("All") } // "All", "Pinned", "Notes", "Collections"
+                var searchQuery by remember { mutableStateOf("") }
                 val allScreenshots = remember(queue.size, pinned.size, notes.size) {
                     ScreenshotAutoDeleteManager.listAllScreenshots(includeCollections = true)
                 }
                 val totalCount = allScreenshots.size
-                val filteredRecent = remember(allScreenshots, markFilter, pinned, notes) {
-                    when (markFilter) {
+                val unindexedCount = remember(allScreenshots, ocrIndex.size) {
+                    allScreenshots.count { it.absolutePath !in ocrIndex }
+                }
+                val qTrim = searchQuery.trim().lowercase()
+                val filteredRecent = remember(allScreenshots, markFilter, pinned, notes, ocrIndex, qTrim) {
+                    val base = when (markFilter) {
                         "Pinned" -> allScreenshots.filter { it.absolutePath in pinned }
                         "Notes" -> allScreenshots.filter { !notes[it.absolutePath].isNullOrBlank() }
-                        else -> allScreenshots.take(30)
+                        else -> allScreenshots
+                    }
+                    if (qTrim.isEmpty()) {
+                        base.take(30)
+                    } else {
+                        base.filter { f ->
+                            val path = f.absolutePath
+                            val ocr = ocrIndex[path].orEmpty().lowercase()
+                            val note = notes[path].orEmpty().lowercase()
+                            val name = f.name.lowercase()
+                            val folder = f.parentFile?.name.orEmpty().lowercase()
+                            val date = Formatters.formatDate(f.lastModified()).lowercase()
+                            ocr.contains(qTrim) || note.contains(qTrim) || name.contains(qTrim) ||
+                                folder.contains(qTrim) || date.contains(qTrim)
+                        }.take(80)
+                    }
+                }
+
+                // Auto-start lightweight background indexing when user starts typing a search
+                LaunchedEffect(qTrim.length >= 2) {
+                    if (qTrim.length >= 2 && unindexedCount > 0 && !isIndexing) {
+                        withContext(Dispatchers.IO) {
+                            ScreenshotOcrIndexer.indexPending(context, allScreenshots, maxPerRun = 80)
+                        }
                     }
                 }
 
@@ -527,6 +561,68 @@ fun PowerToolsScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item(key = "snap_search_bar") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search inside screenshots, notes, date…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = TextSecondary) },
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, "Clear search", tint = TextSecondary)
+                                        }
+                                    }
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (isIndexing) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    LinearProgressIndicator(
+                                        progress = { if (indexTotal == 0) 0f else indexDone.toFloat() / indexTotal.toFloat() },
+                                        modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(4.dp))
+                                    )
+                                    Text("Reading text $indexDone/$indexTotal", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    TextButton(onClick = { ScreenshotOcrIndexer.stop() }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                        Text("Stop", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            } else if (unindexedCount > 0 && markFilter != "Collections") {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "${ocrIndex.size}/$totalCount screenshots text-indexed",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    ScreenshotOcrIndexer.indexPending(context, allScreenshots, maxPerRun = 150)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Scan text ($unindexedCount left)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item(key = "swipe_sort_card") {
                         Card(
                             Modifier.fillMaxWidth().clickable { showSwipeSort = true },
@@ -689,9 +785,10 @@ fun PowerToolsScreen(
                         }
                         item(key = "header_recent") {
                             Text(
-                                when (markFilter) {
-                                    "Pinned" -> "Pinned Screenshots (${filteredRecent.size})"
-                                    "Notes" -> "Screenshots with Notes (${filteredRecent.size})"
+                                when {
+                                    qTrim.isNotEmpty() -> "Search Results (${filteredRecent.size})"
+                                    markFilter == "Pinned" -> "Pinned Screenshots (${filteredRecent.size})"
+                                    markFilter == "Notes" -> "Screenshots with Notes (${filteredRecent.size})"
                                     else -> "Recent Screenshots"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
@@ -701,7 +798,10 @@ fun PowerToolsScreen(
                         if (filteredRecent.isEmpty()) {
                             item(key = "empty_recent") {
                                 Text(
-                                    "No screenshots match \"$markFilter\" yet. Tap any screenshot's Popup button to Pin or add a Note.",
+                                    if (qTrim.isNotEmpty())
+                                        "No screenshots matched \"$searchQuery\" yet.${if (unindexedCount > 0) " Tap \"Scan text\" above so Snap can read text inside your screenshots." else ""}"
+                                    else
+                                        "No screenshots match \"$markFilter\" yet. Tap any screenshot's Popup button to Pin or add a Note.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     modifier = Modifier.padding(vertical = 12.dp)
@@ -711,22 +811,50 @@ fun PowerToolsScreen(
                         items(filteredRecent, key = { "r_${it.absolutePath}" }) { f ->
                             val isPin = f.absolutePath in pinned
                             val note = notes[f.absolutePath]
+                            val ocrText = ocrIndex[f.absolutePath].orEmpty()
+                            val matchSnippet = remember(qTrim, ocrText) {
+                                if (qTrim.isEmpty() || ocrText.isBlank()) null
+                                else {
+                                    val idx = ocrText.lowercase().indexOf(qTrim)
+                                    if (idx >= 0) {
+                                        val start = (idx - 28).coerceAtLeast(0)
+                                        val end = (idx + qTrim.length + 52).coerceAtMost(ocrText.length)
+                                        ocrText.substring(start, end).replace('\n', ' ').trim()
+                                    } else null
+                                }
+                            }
                             Card(
                                 Modifier.fillMaxWidth().clickable { MarkOverlayManager.show(context, f) },
                                 colors = CardDefaults.cardColors(containerColor = SurfaceVariant),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (isPin) {
-                                            Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        AsyncImage(
+                                            model = f,
+                                            contentDescription = f.name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(width = 52.dp, height = 68.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(BorderSubtle)
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (isPin) {
+                                                    Icon(Icons.Rounded.PushPin, null, tint = AccentBlue, modifier = Modifier.size(15.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                }
+                                                Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                            }
+                                            Text("${Formatters.formatFileSize(f.length())} • ${Formatters.formatDate(f.lastModified())}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                            if (!note.isNullOrBlank()) {
+                                                Text("Note: $note", style = MaterialTheme.typography.bodySmall, color = AccentBlue, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            if (!matchSnippet.isNullOrBlank()) {
+                                                Text("“$matchSnippet”", style = MaterialTheme.typography.labelSmall, color = TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
-                                        Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                    }
-                                    Text("${Formatters.formatFileSize(f.length())} • ${Formatters.formatDate(f.lastModified())}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    if (!note.isNullOrBlank()) {
-                                        Text("Note: $note", style = MaterialTheme.typography.bodySmall, color = AccentBlue, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                         OutlinedButton(onClick = {

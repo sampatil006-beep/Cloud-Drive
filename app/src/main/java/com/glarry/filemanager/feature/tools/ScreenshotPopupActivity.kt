@@ -271,6 +271,7 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                 Toast.makeText(this@ScreenshotPopupActivity, "Reading text…", Toast.LENGTH_SHORT).show()
                                 ScreenshotTools.extractTextOcr(file) { res ->
                                     res.onSuccess { text ->
+                                        ScreenshotMetadataStore.setOcrText(this@ScreenshotPopupActivity, file.absolutePath, text)
                                         ScreenshotTools.copyToClipboard(this@ScreenshotPopupActivity, "Screenshot text", text)
                                         inlineText = text
                                         inlineMode = "ocr"

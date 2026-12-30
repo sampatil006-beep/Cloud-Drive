@@ -439,7 +439,11 @@ fun MainAppScreen() {
                 }
                 GlarryBottomBar(
                     currentRoute = currentRoute,
-                    onNavigate = { route -> overlay = null; currentRoute = route }
+                    onNavigate = { route ->
+                        overlay = null
+                        utilityOverlay = null
+                        currentRoute = route
+                    }
                 )
             }
         }

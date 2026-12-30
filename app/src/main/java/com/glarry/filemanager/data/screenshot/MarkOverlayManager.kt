@@ -502,6 +502,7 @@ object MarkOverlayManager {
             ScreenshotTools.extractTextOcr(currentFile) { res ->
                 mainHandler.post {
                     res.onSuccess { ocrText ->
+                        ScreenshotMetadataStore.setOcrText(ctx, currentFile.absolutePath, ocrText)
                         ScreenshotTools.copyToClipboard(ctx, "Screenshot text", ocrText)
                         Toast.makeText(ctx, "Copied text!", Toast.LENGTH_SHORT).show()
                         showInline { panel ->

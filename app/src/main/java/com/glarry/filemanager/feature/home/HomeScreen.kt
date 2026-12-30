@@ -27,10 +27,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
@@ -135,12 +135,13 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(AccentBlueSoft)
+                                .background(SurfaceVariant)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Build,
+                                imageVector = Icons.Outlined.Build,
                                 contentDescription = "Power Tools",
-                                tint = AccentBlue
+                                tint = TextPrimary,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         IconButton(
