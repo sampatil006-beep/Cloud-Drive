@@ -36,6 +36,7 @@ data class HomeUiState(
     val recentFiles: List<RecentFileEntity> = emptyList(),
     val quickImages: List<StorageItem> = emptyList(),
     val connectedDrives: List<DriveAccount> = emptyList(),
+    val trashCount: Int = 0,
     val mediaError: String? = null,
     val isLoading: Boolean = true
 )
@@ -58,6 +59,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.getDriveAccounts().collect { drives ->
                 _uiState.update { it.copy(connectedDrives = drives) }
+            }
+        }
+        viewModelScope.launch {
+            container.trashManager.items.collect { trashed ->
+                _uiState.update { it.copy(trashCount = trashed.size) }
             }
         }
         loadData()

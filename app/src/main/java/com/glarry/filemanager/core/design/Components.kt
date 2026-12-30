@@ -184,9 +184,9 @@ fun glarryDangerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
 )
 
 /**
- * Clean, normal, responsive bottom navigation bar built to fit cleanly on every phone size
- * (narrow 320dp phones, compact 360dp phones, standard phones, tall gesture phones, 3-button
- * navigation bars, and wide tablets) across Light, Dark, AMOLED, and Material You themes.
+ * Floating translucent pill bottom navigation bar inspired by HarmonyOS / modern mobile OSes.
+ * Fits all 6 tabs cleanly across narrow/standard/wide phones and every theme (Warm Sand, Espresso,
+ * Light, Dark, AMOLED, and Material You).
  */
 @Composable
 fun GlarryBottomBar(
@@ -197,49 +197,51 @@ fun GlarryBottomBar(
     val items = remember { BottomNavItem.values() }
     val selectedIndex = items.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = PureWhite,
-        tonalElevation = 0.dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color.Transparent)
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 1.dp, color = DividerColor)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = RoundedCornerShape(32.dp),
+            color = SurfaceVariant.copy(alpha = 0.96f),
+            shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
             BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding(),
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                val isCompact = maxWidth < 360.dp
-                val isWide = maxWidth >= 480.dp
-                val iconSize = if (isCompact) 20.dp else 22.dp
+                val isCompact = maxWidth < 340.dp
+                val isWide = maxWidth >= 460.dp
+                val iconSize = if (isCompact) 18.dp else 20.dp
                 val pillWidth = when {
-                    isCompact -> 40.dp
-                    isWide -> 56.dp
-                    else -> 48.dp
+                    isCompact -> 38.dp
+                    isWide -> 52.dp
+                    else -> 44.dp
                 }
                 val pillHeight = when {
-                    isCompact -> 26.dp
-                    isWide -> 30.dp
-                    else -> 28.dp
+                    isCompact -> 24.dp
+                    isWide -> 28.dp
+                    else -> 26.dp
                 }
                 val labelSize = when {
-                    isCompact -> 9.5.sp
-                    isWide -> 11.sp
-                    else -> 10.5.sp
-                }
-                val labelLineHeight = when {
-                    isCompact -> 11.5.sp
-                    isWide -> 13.sp
-                    else -> 12.5.sp
+                    isCompact -> 9.sp
+                    isWide -> 10.5.sp
+                    else -> 9.8.sp
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 600.dp)
-                        .heightIn(min = 60.dp)
-                        .padding(horizontal = if (isCompact) 2.dp else 4.dp, vertical = 6.dp),
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = if (isCompact) 4.dp else 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items.forEachIndexed { index, item ->
@@ -286,13 +288,13 @@ fun GlarryBottomBar(
                                     modifier = Modifier.size(iconSize)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = item.title,
                                 color = tint,
                                 fontSize = labelSize,
-                                lineHeight = labelLineHeight,
-                                letterSpacing = if (isCompact) (-0.2).sp else 0.sp,
+                                lineHeight = 11.5.sp,
+                                letterSpacing = if (isCompact) (-0.25).sp else 0.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,

@@ -489,7 +489,12 @@ fun MainAppScreen() {
                             },
                             onOpenFile = { openPath(it) },
                             onOpenImages = { items, i -> openMedia(items, i) },
-                            onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS }
+                            onOpenPowerTools = { utilityOverlay = OVERLAY_POWER_TOOLS },
+                            onOpenUnifiedSearch = { utilityOverlay = OVERLAY_UNIFIED_SEARCH },
+                            onOpenFreeUpSpace = { utilityOverlay = OVERLAY_FREE_UP_SPACE },
+                            onOpenVault = { utilityOverlay = OVERLAY_VAULT },
+                            onOpenTrash = { utilityOverlay = OVERLAY_TRASH },
+                            onOpenAutoMove = { utilityOverlay = OVERLAY_AUTO_MOVE }
                         )
 
                         NavRoute.Gallery.route -> GalleryScreen(
