@@ -654,15 +654,20 @@ object MarkOverlayManager {
                 attachBounce(this)
             }
 
+        val slots = ScreenshotAutoDeleteManager.timerSlots.value
+        val slot0 = slots.getOrNull(0) ?: TimerSlot(45, TimerUnit.MINUTES)
+        val slot1 = slots.getOrNull(1) ?: TimerSlot(2, TimerUnit.HOURS)
+        val slot2 = slots.getOrNull(2) ?: TimerSlot(3, TimerUnit.DAYS)
+
         val row1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val p45 = makePill("45 mins", blushPill, textDark) {
-            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 45)
-            Toast.makeText(ctx, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
+        val p45 = makePill(slot0.pillLabel(), blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, slot0.toMinutes())
+            Toast.makeText(ctx, "Will delete in ${slot0.fullLabel()}", Toast.LENGTH_SHORT).show()
             dismiss()
         }
-        val p2h = makePill("2 hours", blushPill, textDark) {
-            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 120)
-            Toast.makeText(ctx, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
+        val p2h = makePill(slot1.pillLabel(), blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, slot1.toMinutes())
+            Toast.makeText(ctx, "Will delete in ${slot1.fullLabel()}", Toast.LENGTH_SHORT).show()
             dismiss()
         }
         row1.addView(p45, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(8) })
@@ -672,9 +677,9 @@ object MarkOverlayManager {
         })
 
         val row2 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val p3d = makePill("3 days", blushPill, textDark) {
-            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, 4320)
-            Toast.makeText(ctx, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
+        val p3d = makePill(slot2.pillLabel(), blushPill, textDark) {
+            ScreenshotAutoDeleteManager.scheduleDelete(ctx, currentFile, slot2.toMinutes())
+            Toast.makeText(ctx, "Will delete in ${slot2.fullLabel()}", Toast.LENGTH_SHORT).show()
             dismiss()
         }
         val pKeep = makePill("Keep", cocoaPrimary, pal.primaryFg) {

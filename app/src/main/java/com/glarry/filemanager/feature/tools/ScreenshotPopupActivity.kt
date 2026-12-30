@@ -213,22 +213,26 @@ class ScreenshotPopupActivity : ComponentActivity() {
                                 }
                                 Text("Delete this screenshot after", fontSize = 13.sp, lineHeight = 17.sp, color = textMuted)
                                 Spacer(Modifier.height(6.dp))
+                                val slots by ScreenshotAutoDeleteManager.timerSlots.collectAsState()
+                                val slot0 = slots.getOrNull(0) ?: com.glarry.filemanager.data.screenshot.TimerSlot(45, com.glarry.filemanager.data.screenshot.TimerUnit.MINUTES)
+                                val slot1 = slots.getOrNull(1) ?: com.glarry.filemanager.data.screenshot.TimerSlot(2, com.glarry.filemanager.data.screenshot.TimerUnit.HOURS)
+                                val slot2 = slots.getOrNull(2) ?: com.glarry.filemanager.data.screenshot.TimerSlot(3, com.glarry.filemanager.data.screenshot.TimerUnit.DAYS)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    MarkTimerPill("45 mins", blushPill, textDark, Modifier.weight(1f)) {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, 45)
-                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in 45 min", Toast.LENGTH_SHORT).show()
+                                    MarkTimerPill(slot0.pillLabel(), blushPill, textDark, Modifier.weight(1f)) {
+                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, slot0.toMinutes())
+                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in ${slot0.fullLabel()}", Toast.LENGTH_SHORT).show()
                                         finish()
                                     }
-                                    MarkTimerPill("2 hours", blushPill, textDark, Modifier.weight(1f)) {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, 120)
-                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in 2 hours", Toast.LENGTH_SHORT).show()
+                                    MarkTimerPill(slot1.pillLabel(), blushPill, textDark, Modifier.weight(1f)) {
+                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, slot1.toMinutes())
+                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in ${slot1.fullLabel()}", Toast.LENGTH_SHORT).show()
                                         finish()
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    MarkTimerPill("3 days", blushPill, textDark, Modifier.weight(1f)) {
-                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, 4320)
-                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in 3 days", Toast.LENGTH_SHORT).show()
+                                    MarkTimerPill(slot2.pillLabel(), blushPill, textDark, Modifier.weight(1f)) {
+                                        ScreenshotAutoDeleteManager.scheduleDelete(this@ScreenshotPopupActivity, file, slot2.toMinutes())
+                                        Toast.makeText(this@ScreenshotPopupActivity, "Will delete in ${slot2.fullLabel()}", Toast.LENGTH_SHORT).show()
                                         finish()
                                     }
                                     MarkTimerPill("Keep", cocoaPrimary, if (mode == com.glarry.filemanager.core.design.ThemeMode.MARK_DARK) Color(0xFF211A17) else Color.White, Modifier.weight(1f)) {

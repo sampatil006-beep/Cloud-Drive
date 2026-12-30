@@ -29,11 +29,25 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+enum class TimerUnit(val label: String, val singular: String, val short: String, val toMinutesFactor: Int) {
+    MINUTES("minutes", "minute", "m", 1),
+    HOURS("hours", "hour", "h", 60),
+    DAYS("days", "day", "d", 1440)
+}
+
+data class TimerSlot(val value: Int, val unit: TimerUnit) {
+    fun toMinutes(): Int = (value.coerceAtLeast(1) * unit.toMinutesFactor)
+    fun fullLabel(): String = "$value ${if (value == 1) unit.singular else unit.label}"
+    fun shortLabel(): String = "$value${unit.short}"
+    fun pillLabel(): String = if (unit == TimerUnit.MINUTES) "$value mins" else fullLabel()
+}
+
 data class ScheduledScreenshot(
     val path: String,
     val name: String,
     val deleteAtMs: Long,
-    val keepInDriveAccount: String? = null
+    val keepInDriveAccount: String? = null,
+    val totalDurationMins: Int = 45
 )
 
 /**
@@ -47,8 +61,18 @@ object ScreenshotAutoDeleteManager {
     private const val KEY_QUEUE = "queue_json"
     private const val KEY_SEEN = "last_seen_ms"
     private const val KEY_DEFAULT_MINS = "default_mins"
+    private const val KEY_TIMERS = "timer_slots_json"
+    private const val KEY_DELETED_COUNT = "deleted_count_total"
+    private const val KEY_FREED_BYTES = "freed_bytes_total"
+    private const val KEY_RECENT_SEARCHES = "recent_searches_json"
     private const val UNIQUE_WORK = "screenshot_autodelete_periodic"
     private const val CHANNEL_ID = "screenshot_mark_channel"
+
+    private val defaultTimerSlots = listOf(
+        TimerSlot(45, TimerUnit.MINUTES),
+        TimerSlot(2, TimerUnit.HOURS),
+        TimerSlot(3, TimerUnit.DAYS)
+    )
 
     private val _queue = MutableStateFlow<List<ScheduledScreenshot>>(emptyList())
     val queue: StateFlow<List<ScheduledScreenshot>> = _queue.asStateFlow()
@@ -58,6 +82,18 @@ object ScreenshotAutoDeleteManager {
 
     private val _defaultMinutes = MutableStateFlow(120) // 2h default
     val defaultMinutes: StateFlow<Int> = _defaultMinutes.asStateFlow()
+
+    private val _timerSlots = MutableStateFlow(defaultTimerSlots)
+    val timerSlots: StateFlow<List<TimerSlot>> = _timerSlots.asStateFlow()
+
+    private val _deletedCount = MutableStateFlow(0)
+    val deletedCount: StateFlow<Int> = _deletedCount.asStateFlow()
+
+    private val _freedBytes = MutableStateFlow(0L)
+    val freedBytes: StateFlow<Long> = _freedBytes.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
 
     fun isEnabledPersistent(context: Context): Boolean {
         val on = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -91,6 +127,10 @@ object ScreenshotAutoDeleteManager {
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _enabled.value = prefs.getBoolean(KEY_ENABLED, false)
         _defaultMinutes.value = prefs.getInt(KEY_DEFAULT_MINS, 120)
+        _deletedCount.value = prefs.getInt(KEY_DELETED_COUNT, 0)
+        _freedBytes.value = prefs.getLong(KEY_FREED_BYTES, 0L)
+        _timerSlots.value = loadTimerSlots(prefs)
+        _recentSearches.value = loadRecentSearches(prefs)
         _queue.value = loadQueue(context)
         if (_enabled.value) {
             schedule(context)
@@ -127,13 +167,85 @@ object ScreenshotAutoDeleteManager {
         _defaultMinutes.value = mins
     }
 
+    fun setTimerSlot(context: Context, index: Int, value: Int, unit: TimerUnit) {
+        if (index !in 0..2) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val current = _timerSlots.value.toMutableList()
+        while (current.size < 3) current.add(defaultTimerSlots[current.size])
+        current[index] = TimerSlot(value.coerceIn(1, 999), unit)
+        _timerSlots.value = current
+        val arr = JSONArray()
+        current.forEach { slot ->
+            arr.put(JSONObject().apply {
+                put("v", slot.value)
+                put("u", slot.unit.name)
+            })
+        }
+        prefs.edit().putString(KEY_TIMERS, arr.toString()).apply()
+    }
+
+    fun addRecentSearch(context: Context, query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val updated = (listOf(clean) + _recentSearches.value.filterNot { it.equals(clean, true) }).take(10)
+        _recentSearches.value = updated
+        val arr = JSONArray()
+        updated.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_RECENT_SEARCHES, arr.toString()).apply()
+    }
+
+    fun clearRecentSearches(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().remove(KEY_RECENT_SEARCHES).apply()
+        _recentSearches.value = emptyList()
+    }
+
+    private fun recordDeletion(context: Context, bytesFreed: Long) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val newCount = _deletedCount.value + 1
+        val newBytes = _freedBytes.value + bytesFreed.coerceAtLeast(0L)
+        _deletedCount.value = newCount
+        _freedBytes.value = newBytes
+        prefs.edit().putInt(KEY_DELETED_COUNT, newCount).putLong(KEY_FREED_BYTES, newBytes).apply()
+    }
+
+    private fun loadTimerSlots(prefs: android.content.SharedPreferences): List<TimerSlot> {
+        val raw = prefs.getString(KEY_TIMERS, null) ?: return defaultTimerSlots
+        return runCatching {
+            val arr = JSONArray(raw)
+            if (arr.length() != 3) defaultTimerSlots
+            else (0..2).map { i ->
+                val o = arr.getJSONObject(i)
+                val v = o.optInt("v", defaultTimerSlots[i].value).coerceIn(1, 999)
+                val u = runCatching { TimerUnit.valueOf(o.getString("u")) }.getOrDefault(defaultTimerSlots[i].unit)
+                TimerSlot(v, u)
+            }
+        }.getOrDefault(defaultTimerSlots)
+    }
+
+    private fun loadRecentSearches(prefs: android.content.SharedPreferences): List<String> {
+        val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     fun scheduleDelete(context: Context, file: File, minutesFromNow: Int, keepInDriveEmail: String? = null) {
+        val safeMins = minutesFromNow.coerceAtLeast(1)
         val list = loadQueue(context).filterNot { it.path == file.absolutePath } +
             ScheduledScreenshot(
                 path = file.absolutePath,
                 name = file.name,
-                deleteAtMs = System.currentTimeMillis() + minutesFromNow * 60_000L,
-                keepInDriveAccount = keepInDriveEmail
+                deleteAtMs = System.currentTimeMillis() + safeMins * 60_000L,
+                keepInDriveAccount = keepInDriveEmail,
+                totalDurationMins = safeMins
             )
         saveQueue(context, list)
         schedule(context)
@@ -145,8 +257,11 @@ object ScreenshotAutoDeleteManager {
 
     fun deleteNow(context: Context, path: String): Boolean {
         val f = File(path)
-        val ok = !f.exists() || f.delete()
+        val size = if (f.isFile) f.length() else 0L
+        val existed = f.exists()
+        val ok = !existed || f.delete()
         if (ok) {
+            if (existed) recordDeletion(context, size)
             MediaScannerConnection.scanFile(context, arrayOf(path), null, null)
             saveQueue(context, loadQueue(context).filterNot { it.path == path })
         }
@@ -194,7 +309,10 @@ object ScreenshotAutoDeleteManager {
             }
             if (item.deleteAtMs <= now) {
                 val f = File(item.path)
-                if (!f.exists() || f.delete()) {
+                val size = if (f.isFile) f.length() else 0L
+                val existed = f.exists()
+                if (!existed || f.delete()) {
+                    if (existed) recordDeletion(context, size)
                     MediaScannerConnection.scanFile(context, arrayOf(item.path), null, null)
                     deletedCount++
                 } else {
@@ -288,7 +406,8 @@ object ScreenshotAutoDeleteManager {
                             path = o.getString("path"),
                             name = o.getString("name"),
                             deleteAtMs = o.getLong("deleteAtMs"),
-                            keepInDriveAccount = o.optString("drive", "").takeIf { it.isNotBlank() }
+                            keepInDriveAccount = o.optString("drive", "").takeIf { it.isNotBlank() },
+                            totalDurationMins = o.optInt("dur", 45).coerceAtLeast(1)
                         )
                     )
                 }
@@ -304,6 +423,7 @@ object ScreenshotAutoDeleteManager {
                 put("name", it.name)
                 put("deleteAtMs", it.deleteAtMs)
                 put("drive", it.keepInDriveAccount ?: "")
+                put("dur", it.totalDurationMins)
             })
         }
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

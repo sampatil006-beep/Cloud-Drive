@@ -97,6 +97,9 @@ fun SwipeSortScreen(
 
     val queueState by ScreenshotAutoDeleteManager.queue.collectAsState()
     val pinnedState by ScreenshotMetadataStore.pinned.collectAsState()
+    val timerSlots by ScreenshotAutoDeleteManager.timerSlots.collectAsState()
+    val slot0 = timerSlots.getOrNull(0) ?: com.glarry.filemanager.data.screenshot.TimerSlot(45, com.glarry.filemanager.data.screenshot.TimerUnit.MINUTES)
+    val slot1 = timerSlots.getOrNull(1) ?: com.glarry.filemanager.data.screenshot.TimerSlot(2, com.glarry.filemanager.data.screenshot.TimerUnit.HOURS)
 
     var allFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -196,11 +199,11 @@ fun SwipeSortScreen(
                         moved
                     }
                     SwipeAction.MIN_45 -> {
-                        ScreenshotAutoDeleteManager.scheduleDelete(context, file, 45)
+                        ScreenshotAutoDeleteManager.scheduleDelete(context, file, slot0.toMinutes())
                         null
                     }
                     SwipeAction.HOURS_2 -> {
-                        ScreenshotAutoDeleteManager.scheduleDelete(context, file, 120)
+                        ScreenshotAutoDeleteManager.scheduleDelete(context, file, slot1.toMinutes())
                         null
                     }
                     SwipeAction.KEEP -> {
@@ -272,11 +275,15 @@ fun SwipeSortScreen(
         }
     }
 
-    // Mark-style warm tactile colors for action buttons
-    val redAction = Color(0xFFA71915)
-    val blushAction = Color(0xFFF3E2DC)
+    // Tactile pastel colors matching the reference Swipe & Sort screenshot
+    val redAction = Color(0xFFF3C6C6)
+    val redIcon = Color(0xFF7D1B18)
+    val blushAction = Color(0xFF534540)
+    val blushIcon = Color(0xFFF6E7E2)
     val pinkAction = Color(0xFFFCC8DE)
-    val greenAction = Color(0xFF176524)
+    val pinkIcon = Color(0xFF4A2538)
+    val greenAction = Color(0xFF7EE09B)
+    val greenIcon = Color(0xFF103A1D)
 
     Scaffold(
         containerColor = PureWhite,
@@ -502,25 +509,25 @@ fun SwipeSortScreen(
                     label = "Delete",
                     hint = "← Swipe",
                     bg = redAction,
-                    fg = Color.White,
+                    fg = redIcon,
                     enabled = currentFile != null
                 ) { performAction(SwipeAction.DELETE) }
 
                 SwipeActionButton(
                     icon = Icons.Rounded.Timer,
-                    label = "45 minutes",
+                    label = slot0.fullLabel(),
                     hint = "↑ Swipe",
                     bg = blushAction,
-                    fg = Color(0xFF4A3A35),
+                    fg = blushIcon,
                     enabled = currentFile != null
                 ) { performAction(SwipeAction.MIN_45) }
 
                 SwipeActionButton(
                     icon = Icons.Rounded.Timer,
-                    label = "2 hours",
+                    label = slot1.fullLabel(),
                     hint = "↓ Swipe",
                     bg = pinkAction,
-                    fg = Color(0xFF4A3A35),
+                    fg = pinkIcon,
                     enabled = currentFile != null
                 ) { performAction(SwipeAction.HOURS_2) }
 
@@ -529,7 +536,7 @@ fun SwipeSortScreen(
                     label = "Keep",
                     hint = "Swipe →",
                     bg = greenAction,
-                    fg = Color.White,
+                    fg = greenIcon,
                     enabled = currentFile != null
                 ) { performAction(SwipeAction.KEEP) }
             }
