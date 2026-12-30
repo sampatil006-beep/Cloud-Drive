@@ -2,6 +2,7 @@ package com.glarry.filemanager.data.screenshot
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -10,9 +11,12 @@ import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -58,6 +62,8 @@ object MarkOverlayManager {
     private var activeOverlay: View? = null
     private var activeCard: View? = null
     private var activeShredder: AnimatedShredderView? = null
+    private var activeBellIcon: View? = null
+    private var activeBellRunnable: Runnable? = null
     private var windowManager: WindowManager? = null
     private var isDismissing = false
 
@@ -70,7 +76,7 @@ object MarkOverlayManager {
             isDismissing = false
             val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             windowManager = wm
-            val (root, card, shredder, animatedActions) = buildOverlayView(app, file)
+            val (root, card, shredder, bellIcon, animatedActions) = buildOverlayView(app, file)
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -88,6 +94,24 @@ object MarkOverlayManager {
                 activeOverlay = root
                 activeCard = card
                 activeShredder = shredder
+                activeBellIcon = bellIcon
+
+                // Gentle periodic bell-ring wiggle so the custom timer button feels alive
+                val ringRunnable = object : Runnable {
+                    override fun run() {
+                        val b = activeBellIcon ?: return
+                        b.pivotX = b.width * 0.46f
+                        b.pivotY = b.height * 0.12f
+                        ObjectAnimator.ofFloat(b, View.ROTATION, 0f, -14f, 13f, -9f, 7f, -3f, 0f).apply {
+                            duration = 680L
+                            interpolator = DecelerateInterpolator()
+                            start()
+                        }
+                        mainHandler.postDelayed(this, 3200L)
+                    }
+                }
+                activeBellRunnable = ringRunnable
+                mainHandler.postDelayed(ringRunnable, 650L)
 
                 // 1. Backdrop gentle fade-in
                 root.alpha = 0f
@@ -169,6 +193,9 @@ object MarkOverlayManager {
     }
 
     private fun removeImmediate() {
+        activeBellRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeBellRunnable = null
+        activeBellIcon = null
         activeShredder?.stopAnimation()
         activeShredder = null
         activeCard = null
@@ -181,6 +208,7 @@ object MarkOverlayManager {
         val root: View,
         val card: View,
         val shredder: AnimatedShredderView,
+        val bellIcon: View,
         val animatedActions: List<View>
     )
 
@@ -331,7 +359,15 @@ object MarkOverlayManager {
         thumbFrame.addView(thumbView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val editBtn = FrameLayout(ctx).apply {
-            background = ripple(Color.parseColor("#CC5A4540"), 16, Color.parseColor("#44FFFFFF"))
+            background = ripple(Color.parseColor("#B83B2E2A"), 16, Color.parseColor("#44FFFFFF")).also {
+                val stroke = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor("#B83B2E2A"))
+                    setStroke(dp(1), Color.parseColor("#55FFFFFF"))
+                }
+                this.foreground = null
+                this.background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#44FFFFFF")), stroke, stroke)
+            }
             elevation = dp(3).toFloat()
             setOnClickListener {
                 dismiss()
@@ -341,11 +377,11 @@ object MarkOverlayManager {
         }
         editBtn.addView(
             vectorIcon(R.drawable.ic_snap_edit, Color.WHITE),
-            FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER)
         )
         thumbFrame.addView(
             editBtn,
-            FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END).apply {
+            FrameLayout.LayoutParams(dp(29), dp(29), Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(8); marginEnd = dp(8)
             }
         )
@@ -384,9 +420,25 @@ object MarkOverlayManager {
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
+        val bellIconView = vectorIcon(R.drawable.ic_snap_bell, Color.parseColor("#8A3A52"))
+        val bellDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            colors = intArrayOf(Color.parseColor("#FCE0E6"), Color.parseColor("#F7C8D4"))
+            orientation = GradientDrawable.Orientation.TL_BR
+            setStroke(dp(1), Color.parseColor("#44C97D92"))
+        }
         val bellBtn = FrameLayout(ctx).apply {
-            background = ripple(bellPinkBg, 20)
+            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#288A3A52")), bellDrawable, bellDrawable)
+            elevation = dp(2).toFloat()
             setOnClickListener {
+                // Play a crisp celebratory bell ring when tapped!
+                bellIconView.pivotX = bellIconView.width * 0.46f
+                bellIconView.pivotY = bellIconView.height * 0.12f
+                ObjectAnimator.ofFloat(bellIconView, View.ROTATION, 0f, -18f, 16f, -12f, 9f, -4f, 0f).apply {
+                    duration = 560L
+                    interpolator = DecelerateInterpolator()
+                    start()
+                }
                 showInline { panel ->
                     panel.addView(TextView(ctx).apply {
                         text = "Custom auto-delete timer"
@@ -427,26 +479,27 @@ object MarkOverlayManager {
             attachBounce(this)
         }
         bellBtn.addView(
-            vectorIcon(R.drawable.ic_snap_bell, Color.parseColor("#8A3A52")),
-            FrameLayout.LayoutParams(dp(19), dp(19), Gravity.CENTER)
+            bellIconView,
+            FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
         )
-        titleRow.addView(bellBtn, LinearLayout.LayoutParams(dp(38), dp(38)))
+        titleRow.addView(bellBtn, LinearLayout.LayoutParams(dp(40), dp(40)))
         rightCol.addView(titleRow)
 
         rightCol.addView(TextView(ctx).apply {
             text = "Delete this screenshot after"
-            textSize = 13f
+            textSize = 12.8f
             setTextColor(textMuted)
-            setPadding(0, dp(2), 0, dp(6))
+            setPadding(0, dp(2), 0, dp(4))
         })
 
-        // Animated shredder graphic
+        // Studio-grade animated shredder graphic
         val shredderView = AnimatedShredderView(ctx)
         rightCol.addView(
             shredderView,
-            LinearLayout.LayoutParams(dp(86), dp(48)).apply {
+            LinearLayout.LayoutParams(dp(116), dp(66)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(8)
+                topMargin = dp(2)
+                bottomMargin = dp(6)
             }
         )
 
@@ -835,29 +888,56 @@ object MarkOverlayManager {
             marginEnd = dp(16)
         }
         backdrop.addView(card, cardParams)
-        return OverlayBundle(backdrop, card, shredderView, animatedActions)
+        return OverlayBundle(backdrop, card, shredderView, bellIconView, animatedActions)
     }
 }
 
 /**
- * Smoothly animated shredder graphic: feeds the top paper sheet gently into the slot
- * while shredded paper strips glide downward in a calm infinite loop.
+ * Dimensional, studio-grade animated shredder graphic:
+ *  - Crisp mini-screenshot card with header & fake UI lines feeding smoothly into the intake slot
+ *  - Gradient metallic body with top bevel highlight, dark throat & chamfered side trim
+ *  - Three gently pulsing status LEDs (mint, soft amber, coral wave)
+ *  - Gently fluttering curved paper strips emerging below and fading softly
+ *  - Subtle soft shadow anchoring the shredder cleanly onto the card surface
  */
 private class AnimatedShredderView(context: Context) : View(context) {
-    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#6D828E") }
-    private val slotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#475761") }
-    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E3E9EC") }
-    private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#B5E2C3") }
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#18362B28") }
+    private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val bevelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3BFFFFFF") }
+    private val lowerTrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2A000000") }
+    private val intakePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#303E47") }
+    private val outputSlotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#253139") }
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FFFFFF") }
+    private val paperBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#D5C9C5")
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#DFC7C1") }
+    private val accentBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F0B8B0") }
+    private val stripPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stripPath = Path()
 
     private var phase = 0f
     private val animator: ValueAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-        duration = 1600L
+        duration = 1900L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
             phase = it.animatedValue as Float
             invalidate()
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        bodyPaint.shader = LinearGradient(
+            0f, h * 0.28f, 0f, h * 0.69f,
+            intArrayOf(Color.parseColor("#7D95A3"), Color.parseColor("#5F7582"), Color.parseColor("#4B5F6B")),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
     }
 
     override fun onAttachedToWindow() {
@@ -878,30 +958,100 @@ private class AnimatedShredderView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
 
-        // Smooth vertical paper feed
-        val feedOffset = phase * (h * 0.14f)
-        canvas.drawRoundRect(RectF(w * 0.24f, h * 0.02f + feedOffset, w * 0.76f, h * 0.36f + feedOffset), 5f, 5f, paperPaint)
+        // 1. Soft grounding shadow below strips
+        canvas.drawOval(RectF(w * 0.14f, h * 0.89f, w * 0.86f, h * 0.99f), shadowPaint)
 
-        // Shredded strips gently emerging downward with alternating rhythm
-        for (i in 0 until 6) {
-            val sx = w * (0.245f + i * 0.088f)
-            val stripPhase = ((phase + i * 0.13f) % 1f)
-            val endY = h * (0.76f + stripPhase * 0.20f)
-            val fadeAlpha = ((1f - stripPhase * 0.45f) * 255).toInt().coerceIn(90, 255)
-            paperPaint.alpha = fadeAlpha
-            canvas.drawRoundRect(RectF(sx, h * 0.62f, sx + w * 0.056f, endY), 3f, 3f, paperPaint)
+        // 2. Mini-screenshot paper sheet feeding smoothly downward into top intake
+        val feedY = phase * (h * 0.18f)
+        val paperL = w * 0.25f
+        val paperR = w * 0.75f
+        val paperT = (h * 0.02f) + feedY
+        val paperB = (h * 0.42f) + feedY
+        val paperRect = RectF(paperL, paperT, paperR, paperB)
+        val sheetAlpha = (if (phase > 0.82f) ((1f - phase) / 0.18f * 255f) else 255f).toInt().coerceIn(0, 255)
+
+        paperPaint.alpha = sheetAlpha
+        paperBorderPaint.alpha = (sheetAlpha * 0.7f).toInt()
+        linePaint.alpha = sheetAlpha
+        accentBarPaint.alpha = sheetAlpha
+
+        canvas.save()
+        canvas.clipRect(0f, 0f, w, h * 0.36f)
+        canvas.drawRoundRect(paperRect, 8f, 8f, paperPaint)
+        canvas.drawRoundRect(paperRect, 8f, 8f, paperBorderPaint)
+        // Mini header + content lines inside screenshot sheet
+        canvas.drawRoundRect(RectF(paperL + w * 0.06f, paperT + h * 0.055f, paperL + w * 0.24f, paperT + h * 0.105f), 4f, 4f, accentBarPaint)
+        canvas.drawRoundRect(RectF(paperL + w * 0.06f, paperT + h * 0.14f, paperR - w * 0.08f, paperT + h * 0.175f), 3f, 3f, linePaint)
+        canvas.drawRoundRect(RectF(paperL + w * 0.06f, paperT + h * 0.205f, paperR - w * 0.16f, paperT + h * 0.24f), 3f, 3f, linePaint)
+        canvas.drawRoundRect(RectF(paperL + w * 0.06f, paperT + h * 0.27f, paperR - w * 0.12f, paperT + h * 0.305f), 3f, 3f, linePaint)
+        canvas.restore()
+
+        // 3. Curved fluttering shredded paper strips emerging underneath
+        val stripCount = 7
+        val totalStripWidth = w * 0.50f
+        val startX = w * 0.25f
+        val slotStep = totalStripWidth / stripCount
+        val stripW = slotStep * 0.68f
+        for (i in 0 until stripCount) {
+            val sp = (phase + i * 0.14f) % 1f
+            val sx = startX + i * slotStep + (slotStep - stripW) * 0.5f
+            val topY = h * 0.62f
+            val len = h * (0.16f + sp * 0.20f)
+            val sway = kotlin.math.sin((phase * 2f * Math.PI) + i * 0.9f).toFloat() * (w * 0.018f) * (0.4f + sp)
+            val alpha = ((1f - sp * 0.58f) * 255f).toInt().coerceIn(60, 245)
+
+            stripPath.reset()
+            stripPath.moveTo(sx, topY)
+            stripPath.quadTo(sx + sway * 0.5f, topY + len * 0.55f, sx + sway, topY + len)
+            stripPath.lineTo(sx + stripW + sway, topY + len)
+            stripPath.quadTo(sx + stripW + sway * 0.5f, topY + len * 0.55f, sx + stripW, topY)
+            stripPath.close()
+
+            stripPaint.color = if (i % 2 == 0) Color.WHITE else Color.parseColor("#EFE4E0")
+            stripPaint.alpha = alpha
+            canvas.drawPath(stripPath, stripPaint)
         }
-        paperPaint.alpha = 255
 
-        // Shredder body
-        canvas.drawRoundRect(RectF(w * 0.08f, h * 0.28f, w * 0.92f, h * 0.69f), 10f, 10f, bodyPaint)
-        // Dark slot
-        canvas.drawRoundRect(RectF(w * 0.19f, h * 0.54f, w * 0.81f, h * 0.62f), 5f, 5f, slotPaint)
-        // Soft pulsing LEDs
-        val pulse = 0.6f + 0.4f * kotlin.math.sin(phase * 2f * Math.PI).toFloat()
-        ledPaint.alpha = (pulse * 255).toInt().coerceIn(130, 255)
-        canvas.drawCircle(w * 0.72f, h * 0.41f, h * 0.044f, ledPaint)
-        canvas.drawCircle(w * 0.79f, h * 0.41f, h * 0.044f, ledPaint)
-        canvas.drawCircle(w * 0.86f, h * 0.41f, h * 0.044f, ledPaint)
+        // 4. Dimensional shredder chassis
+        val bodyRect = RectF(w * 0.09f, h * 0.29f, w * 0.91f, h * 0.69f)
+        canvas.drawRoundRect(bodyRect, 16f, 16f, bodyPaint)
+
+        // Subtle top intake groove
+        canvas.drawRoundRect(RectF(w * 0.20f, h * 0.305f, w * 0.80f, h * 0.355f), 6f, 6f, intakePaint)
+
+        // Top gloss bevel highlight
+        canvas.drawRoundRect(RectF(w * 0.13f, h * 0.31f, w * 0.87f, h * 0.33f), 4f, 4f, bevelPaint)
+
+        // Subtle lower rim edge shadow
+        canvas.drawRoundRect(RectF(w * 0.12f, h * 0.65f, w * 0.88f, h * 0.682f), 6f, 6f, lowerTrimPaint)
+
+        // Front output throat slot
+        canvas.drawRoundRect(RectF(w * 0.19f, h * 0.54f, w * 0.81f, h * 0.618f), 7f, 7f, outputSlotPaint)
+
+        // Small decorative vent lines on left
+        val ventPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#441E282E")
+            strokeWidth = 2.6f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawLine(w * 0.16f, h * 0.425f, w * 0.24f, h * 0.425f, ventPaint)
+        canvas.drawLine(w * 0.16f, h * 0.47f, w * 0.22f, h * 0.47f, ventPaint)
+
+        // 3 sequential pulsing LED dots on right (mint -> amber -> coral glow wave)
+        val ledColors = intArrayOf(
+            Color.parseColor("#A7E8BE"),
+            Color.parseColor("#FFE09B"),
+            Color.parseColor("#F9B2B2")
+        )
+        for (i in 0..2) {
+            val wave = 0.5f + 0.5f * kotlin.math.sin((phase * 2f * Math.PI) - i * 0.9f).toFloat()
+            val cx = w * (0.70f + i * 0.068f)
+            val cy = h * 0.435f
+            ledPaint.color = ledColors[i]
+            ledPaint.alpha = (wave * 95f).toInt()
+            canvas.drawCircle(cx, cy, h * 0.056f, ledPaint)
+            ledPaint.alpha = (165 + wave * 90).toInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, h * 0.032f, ledPaint)
+        }
     }
 }
